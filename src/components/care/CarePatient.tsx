@@ -32,12 +32,16 @@ const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
 const METHOD_EMOJI: Record<string, string> = { camera: '📷', manual: '✋', caregiver: '👪' };
 
 export default function CarePatient({ onGone }: { onGone: () => void }) {
-  const { tt, language } = useT();
+  const { tt, language, errText } = useT();
   const { id = '' } = useParams();
   const nav = useNavigate();
   const [d, setD] = useState<Detail | null>(null);
   const [gone, setGone] = useState(false);
   const [report, setReport] = useState(false);
+  const [confirmGive, setConfirmGive] = useState<DoseSlot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
+  const say = (ok: boolean, text: string) => { setFlash({ ok, text }); setTimeout(() => setFlash(null), 3500); };
   const isDark = document.documentElement.classList.contains('dark');
 
   const load = useCallback(async () => {
@@ -61,6 +65,26 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
   const lastSeen = p.lastSeenAt
     ? (dayKeyTz(p.lastSeenAt) === d.stats.today ? time(p.lastSeenAt) : `${longDate(zonedNow(undefined, new Date(p.lastSeenAt)), language)} ${time(p.lastSeenAt)}`)
     : tt('careNever');
+
+  // Only the first not-yet-taken dose of each medicine gets actions: doses fill the day's times in
+  // order, so "I gave it" on a later time would really mark the earlier one.
+  const firstOpen = new Set<number>();
+  const seenMed = new Set<string>();
+  d.slots.forEach((s, i) => {
+    if (s.state === 'taken' || s.state === 'skipped' || seenMed.has(s.medId)) return;
+    seenMed.add(s.medId); firstOpen.add(i);
+  });
+
+  const give = async () => {
+    if (!confirmGive) return;
+    setBusy(true);
+    try {
+      await api(`/api/care/patients/${encodeURIComponent(p.id)}/doses`, { body: { medId: confirmGive.medId } });
+      say(true, `${confirmGive.medName} ${confirmGive.time} — ✅`);
+      await load();
+    } catch (e) { say(false, errText(e)); }
+    finally { setBusy(false); setConfirmGive(null); }
+  };
 
   const stop = async () => {
     if (!confirm(tt('careStopConfirm').replace('{name}', `${p.lastName} ${p.firstName}`))) return;
@@ -110,6 +134,12 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
                         <span aria-hidden>{su.emoji}</span>{label}
                         {s.state === 'taken' && s.method && <span title={tt('careM_' + s.method)}>· {METHOD_EMOJI[s.method]} {tt('careM_' + s.method)}</span>}
                       </span>
+                      {firstOpen.has(i) && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <button onClick={() => setConfirmGive(s)} data-testid="care-give"
+                            className="h-9 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[13px] font-black">👪 {tt('careGaveBtn')}</button>
+                        </div>
+                      )}
                     </div>
                   </li>
                 );
@@ -166,6 +196,25 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
       <p className="text-center text-[12px] text-zinc-500 font-medium">{tt('careAutoUpdate')}</p>
       <button onClick={stop} className="w-full h-12 rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400 font-bold flex items-center justify-center gap-2"><UserMinus className="w-4 h-4" />{tt('careStopFollow')}</button>
 
+      {flash && (
+        <div role="status" className={cn('fixed left-1/2 -translate-x-1/2 bottom-6 z-[90] px-5 py-3 rounded-2xl shadow-2xl font-bold text-white max-w-[90vw]', flash.ok ? 'bg-emerald-600' : 'bg-red-600')}>{flash.text}</div>
+      )}
+      {confirmGive && (
+        <div className="fixed inset-0 z-[85] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="give-title">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !busy && setConfirmGive(null)} />
+          <div className="relative w-full sm:max-w-sm bg-white dark:bg-[#12151C] rounded-t-[28px] sm:rounded-[28px] p-6 shadow-2xl" data-testid="care-give-confirm">
+            <div className="w-14 h-14 rounded-2xl bg-violet-500/15 flex items-center justify-center text-[28px]">👪</div>
+            <h3 id="give-title" className="mt-4 text-[20px] font-black leading-snug">{tt('careGaveConfirm').replace('{med}', confirmGive.medName).replace('{time}', confirmGive.time)}</h3>
+            <p className="mt-2 text-[14px] text-zinc-600 dark:text-zinc-300 font-medium leading-relaxed">{tt('careGaveNote')}</p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button onClick={() => setConfirmGive(null)} disabled={busy} className="h-12 rounded-2xl bg-zinc-100 dark:bg-white/10 font-bold">{tt('careCancel')}</button>
+              <button onClick={give} disabled={busy} className="h-12 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-black flex items-center justify-center">
+                {busy ? <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : tt('careGaveYes')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {report && <DoctorReport user={{ fullName: p.fullName, birthDate: p.birthDate }} meds={d.meds} reports={[]} t={tt} language={language} now={zonedNow()} onClose={() => setReport(false)} />}
     </div>
   );

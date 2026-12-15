@@ -23,6 +23,7 @@ import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts
 import { computeAdherenceInRange, computeStreak, dayIndexFor } from '../src/lib/adherence.ts';
 import { todaySlots, summarise, normPhone, RELATIONS } from '../src/lib/care.ts';
 import { analyse } from '../src/lib/insights.ts';
+import { recordDose } from './doses.ts';
 
 export const INVITE_HOURS = 24;
 const MAX_CAREGIVERS_PER_PATIENT = 10;
@@ -203,6 +204,18 @@ export function registerCareRoutes(app: express.Express) {
       slots: todaySlots(meds),
       stats: careStats(meds),
     };
+  }));
+
+  // "Dorini o'zim berdim": the relative gave today's dose. Same server rules as the patient's own
+  // marking (only today, active course, not over the day's count); recorded as method 'caregiver',
+  // counts for adherence but earns no H-Coins, and goes into the audit log.
+  app.post('/api/care/patients/:id/doses', requireCaregiver, wrap((req) => {
+    const l = linkOr404(req.caregiver.id, req.params.id);
+    hitLimit('care-dose:' + req.caregiver.id, 60, 3600_000);
+    const r = recordDose(l.patient_id, str(req.body.medId, 64), 'caregiver');
+    const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${l.relation})`);
+    return { ok: true };
   }));
 
   app.delete('/api/care/patients/:id', requireCaregiver, wrap((req) => {

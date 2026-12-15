@@ -17,6 +17,7 @@ import { normText as norm } from '../src/lib/search.ts';
 import { DEMO_ADMIN, DEMO_DOCTOR, DEMO_PATIENT, DEMO_COPY_HOURS } from './demo-config.ts';
 import { HttpError, bad, wrap, str, limit } from './http.ts';
 import { registerCareRoutes } from './care.ts';
+import { recordDose } from './doses.ts';
 
 // Public demo site (server/demo.ts sets this): one-click sign-in for judges, and
 // actions that would spoil the demo for the next visitor are switched off.
@@ -275,31 +276,12 @@ app.post('/api/me/telegram-unlink', requirePatient, wrap((req) => {
 // awards the coins itself, so none of this can be faked from the browser.
 app.post('/api/doses', requirePatient, wrap((req) => {
   const medId = str(req.body.medId, 64);
-  return tx(() => {
-    const row = db.prepare('SELECT * FROM medications WHERE id = ? AND patient_id = ?').get(medId, req.patient.id) as any;
-    if (!row) throw new HttpError(404, 'not-found');
-    if (row.status !== 'active') throw bad('course-stopped');
-    const med = medToApi(row);
-    let idx = dayIndexFor(med);
-    const asked = Number(req.body.dayIndex);
-    if (isRehearsal(req.patient.id) && Number.isInteger(asked)) idx = asked;
-    if (idx < 0 || idx >= med.durationDays) throw bad('not-today');
-    const ppd = pillsPerDay(med);
-    const current = takenOn(med, idx);
-    if (current >= ppd) throw bad('already-taken');
-    const pills = [...med.pillsTaken];
-    while (pills.length < med.durationDays) pills.push(0);
-    pills[idx] = current + 1;
-    // How the patient confirmed it: the camera check, or the "confirm manually" button.
-    const method = req.body.method === 'camera' ? 'camera' : 'manual';
-    const history = [...med.history, { dayIndex: idx, timestamp: now(), action: 'taken', method }];
-    db.prepare('UPDATE medications SET pills_taken = ?, history = ? WHERE id = ?').run(JSON.stringify(pills), JSON.stringify(history), medId);
-
-    const reward = Math.round(50 / ppd);
-    const streak = computeStreak(patientMeds(req.patient.id).filter(m => m.status !== 'stopped'));
-    db.prepare('UPDATE patients SET h_coins = h_coins + ?, xp = xp + ?, streak = ? WHERE id = ?').run(reward, reward, streak, req.patient.id);
-    return { reward, user: patientToApi(getPatient(req.patient.id)), meds: patientMeds(req.patient.id) };
-  });
+  const asked = Number(req.body.dayIndex);
+  // How the patient confirmed it: the camera check, or the "confirm manually" button.
+  const method = req.body.method === 'camera' ? 'camera' : 'manual';
+  const { reward } = recordDose(req.patient.id, medId, method,
+    isRehearsal(req.patient.id) && Number.isInteger(asked) ? { dayIndex: asked } : {});
+  return { reward, user: patientToApi(getPatient(req.patient.id)), meds: patientMeds(req.patient.id) };
 }));
 
 app.post('/api/rewards/game', requirePatient, wrap((req) => {

@@ -73,6 +73,9 @@ export default function DoctorReport({ user, meds, reports, t, language, onClose
                     <p className="text-[18px] font-black">{m.customName}{m.dosage ? <span className="text-zinc-500 font-bold"> · {m.dosage}</span> : null}{m.status === 'stopped' && <span className="ml-2 text-[11px] font-black text-zinc-500 uppercase">({t('reportStopped')})</span>}</p>
                     <p className="text-[13px] text-zinc-600 font-medium"> {t(m.frequencyKey === 'fourTimesDaily' ? 'fourDaily' : m.frequencyKey)} · {m.scheduledTimes.join(', ')} · {t('reportCourse').replace('{d}', String(Math.min(dayIndexFor(m, at) + 1, m.durationDays))).replace('{n}', String(m.durationDays))}</p>
                     {m.instructions && <p className="text-[12px] text-zinc-500 mt-0.5">{t('reportInstr')}: {m.instructions}</p>}
+                    {/* doses a relative gave ("Ichirdim") are shown apart from the patient's own */}
+                    {(() => { const n = (m.history || []).filter((h: any) => h.action === 'taken' && h.method === 'caregiver').length;
+                      return n > 0 ? <p className="text-[12px] text-violet-700 font-bold mt-0.5">{t('reportCaregiverGiven').replace('{n}', String(n))}</p> : null; })()}
                   </div>
                   <div className="text-right">
                     <p className={cn('text-[22px] font-black', rate === null ? 'text-zinc-400' : rate >= 80 ? 'text-emerald-600' : rate >= 60 ? 'text-amber-600' : 'text-red-600')}>{rate === null ? '—' : `${rate}%`}</p>

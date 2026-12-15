@@ -695,5 +695,13 @@ export const translations = {
   careNoAccount: { uz: "Hisobingiz yo'qmi?", ru: "Нет аккаунта?", en: "No account yet?", 'uz-cyrl': "Ҳисобингиз йўқми?" },
   carePatientApp: { uz: "Bemor ilovasiga o'tish", ru: "Перейти в приложение пациента", en: "Go to the patient app", 'uz-cyrl': "Бемор иловасига ўтиш" },
   careCodeFromLink: { uz: "Kod havoladan olindi. Avval kiring yoki ro'yxatdan o'ting.", ru: "Код взят из ссылки. Сначала войдите или зарегистрируйтесь.", en: "The code came from the link. Sign in or sign up first.", 'uz-cyrl': "Код ҳаволадан олинди. Аввал киринг ёки рўйхатдан ўтинг." },
-
+  careGaveBtn: { uz: "Ichirdim", ru: "Я дал(а)", en: "I gave it", 'uz-cyrl': "Ичирдим" },
+  careGaveConfirm: { uz: "{med} {time} — o'zingiz berdingizmi?", ru: "{med} {time} — вы дали лекарство сами?", en: "{med} {time} — did you give it yourself?", 'uz-cyrl': "{med} {time} — ўзингиз бердингизми?" },
+  careGaveNote: { uz: "Doza «👪 yaqini berdi» deb belgilanadi va aniqlikka kiradi. Shifokor buni alohida ko'radi, tanga berilmaydi.", ru: "Доза отметится как «👪 дал близкий» и войдёт в точность. Врач увидит это отдельно, монеты не начисляются.", en: "The dose is marked “👪 given by family” and counts for adherence. The doctor sees it separately; no coins are given.", 'uz-cyrl': "Доза «👪 яқини берди» деб белгиланади ва аниқликка киради. Шифокор буни алоҳида кўради, танга берилмайди." },
+  careGaveYes: { uz: "Ha, o'zim berdim", ru: "Да, я дал(а)", en: "Yes, I gave it", 'uz-cyrl': "Ҳа, ўзим бердим" },
+  careCancel: { uz: "Bekor qilish", ru: "Отмена", en: "Cancel", 'uz-cyrl': "Бекор қилиш" },
+  "careErr_already-taken": { uz: "Bu doza allaqachon belgilangan.", ru: "Эта доза уже отмечена.", en: "This dose is already marked.", 'uz-cyrl': "Бу доза аллақачон белгиланган." },
+  "careErr_not-today": { uz: "Bu dozani bugun belgilab bo'lmaydi.", ru: "Эту дозу нельзя отметить сегодня.", en: "This dose can't be marked today.", 'uz-cyrl': "Бу дозани бугун белгилаб бўлмайди." },
+  "careErr_course-stopped": { uz: "Shifokor bu kursni to'xtatgan.", ru: "Врач остановил этот курс.", en: "The doctor stopped this course.", 'uz-cyrl': "Шифокор бу курсни тўхтатган." },
+  reportCaregiverGiven: { uz: "👪 yaqini bergan: {n}", ru: "👪 дал близкий: {n}", en: "👪 given by family: {n}", 'uz-cyrl': "👪 яқини берган: {n}" },
 };

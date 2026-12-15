@@ -178,6 +178,9 @@ export function registerCareRoutes(app: express.Express) {
     return {
       patient: { ...careSummary(p, l), fullName: `${p.last_name} ${p.first_name} ${p.father_name}`, birthDate: p.birth_date },
       meds: patientMeds(p.id),
+      // Today's doses are worked out on the server (Tashkent time), so a son working abroad
+      // sees the same "missed / due" as the patient, whatever his phone's time zone.
+      slots: todaySlots(patientMeds(p.id)),
     };
   }));
 

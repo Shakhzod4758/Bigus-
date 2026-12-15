@@ -1,0 +1,188 @@
+/**
+ * One patient, as their relative sees it: a big "is everything all right?" banner, today's doses
+ * (✅ 📷/✋/👪 · ⏳ · ❌), 7 / 30-day adherence with a 30-day chart, the time they are most often
+ * late (from Insights' analysis), the medicine supply (RefillCard) and the 14-day report (DoctorReport).
+ * Refreshes every 10 seconds. Never shows the patient's messages to the doctor or AI chats.
+ */
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { BarChart, Bar, XAxis, ResponsiveContainer, Cell, Tooltip } from 'recharts';
+import { ArrowLeft, Flame, Clock, FileText, ShieldCheck, UserMinus, CalendarDays, Activity } from 'lucide-react';
+import { api, poll, ApiError } from '../../lib/api';
+import { summarise, type DoseSlot } from '../../lib/care';
+import { computeAdherenceInRange, dayIndexFor } from '../../lib/adherence';
+import { cn, longDate } from '../../lib/utils';
+import { analyse } from '../Insights';
+import RefillCard from '../RefillCard';
+import DoctorReport from '../DoctorReport';
+import { STATUS_UI, useT, type CareSummary } from './shared';
+
+type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[] };
+
+const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
+  taken: { emoji: '✅', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  upcoming: { emoji: '⏳', cls: 'bg-zinc-500/10 text-zinc-600 dark:text-zinc-300' },
+  due: { emoji: '⏳', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+  missed: { emoji: '❌', cls: 'bg-red-500/10 text-red-600 dark:text-red-300' },
+  skipped: { emoji: '–', cls: 'bg-zinc-500/5 text-zinc-400' },
+};
+const METHOD_EMOJI: Record<string, string> = { camera: '📷', manual: '✋', caregiver: '👪' };
+const DAY = 86400000;
+
+export default function CarePatient({ onGone }: { onGone: () => void }) {
+  const { tt, language } = useT();
+  const { id = '' } = useParams();
+  const nav = useNavigate();
+  const [d, setD] = useState<Detail | null>(null);
+  const [gone, setGone] = useState(false);
+  const [report, setReport] = useState(false);
+  const isDark = document.documentElement.classList.contains('dark');
+
+  const load = useCallback(async () => {
+    try { setD(await api<Detail>(`/api/care/patients/${encodeURIComponent(id)}`)); setGone(false); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) { setGone(true); onGone(); } }
+  }, [id, onGone]);
+  useEffect(() => { setD(null); load(); return poll(load, 10_000); }, [load]);
+
+  const stats = useMemo(() => {
+    if (!d) return null;
+    const a = analyse(d.meds);
+    const started = d.meds.filter(m => m.status !== 'stopped' && dayIndexFor(m) >= 0);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const month = computeAdherenceInRange(started, new Date(today.getTime() - 29 * DAY), today).rate;
+    return { a, month };
+  }, [d]);
+
+  const time = (ms: number) => new Date(ms).toLocaleTimeString(language === 'ru' ? 'ru-RU' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const back = <button onClick={() => nav('/care')} className="mb-3 inline-flex items-center gap-1.5 text-[14px] font-bold text-zinc-600 dark:text-zinc-300"><ArrowLeft className="w-4 h-4" />{tt('careBack')}</button>;
+
+  if (gone) return <div className="mt-2">{back}<p className="glass-panel rounded-[28px] p-6 text-center font-bold text-zinc-600 dark:text-zinc-300">{tt('careNotFound')}</p></div>;
+  if (!d || !stats) return <div className="mt-2">{back}<div className="h-40 rounded-[28px] bg-white/60 dark:bg-white/5 animate-pulse" /></div>;
+
+  const p = d.patient;
+  const today = summarise(d.slots);
+  const ui = STATUS_UI[today.status];
+  const Icon = ui.icon;
+  const { a, month } = stats;
+  const lastSeen = p.lastSeenAt
+    ? (new Date(p.lastSeenAt).toDateString() === new Date().toDateString() ? time(p.lastSeenAt) : `${longDate(p.lastSeenAt, language)} ${time(p.lastSeenAt)}`)
+    : tt('careNever');
+
+  const stop = async () => {
+    if (!confirm(tt('careStopConfirm').replace('{name}', `${p.lastName} ${p.firstName}`))) return;
+    await api(`/api/care/patients/${encodeURIComponent(p.id)}`, { method: 'DELETE' }).catch(() => {});
+    onGone();
+    nav('/care', { replace: true });
+  };
+
+  return (
+    <div className="mt-2 space-y-4" data-testid="care-patient">
+      {back}
+      {/* ---- the one-glance answer ---- */}
+      <section className={cn('rounded-[28px] border-2 p-5 bg-white/70 dark:bg-white/5 backdrop-blur', ui.soft)} data-testid="care-status" data-status={today.status}>
+        <div className="flex items-center gap-4">
+          <div className={cn('w-16 h-16 shrink-0 rounded-[22px] flex items-center justify-center text-white shadow-lg', ui.solid)}><Icon className="w-9 h-9" /></div>
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-black leading-tight">{p.lastName} {p.firstName}</h1>
+            <p className={cn('text-[17px] font-black', ui.text)}>{tt('careSt_' + today.status)}</p>
+            <p className="text-[12px] font-bold text-zinc-500">{tt('careYouAre').replace('{rel}', tt('careRel_' + p.relation))}</p>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-1.5 text-[12px] font-bold">
+          {today.total > 0 && <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10">{tt('careTodayCount').replace('{a}', String(today.taken)).replace('{b}', String(today.total))}</span>}
+          {today.next && <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10">{tt('careNext').replace('{t}', today.next)}</span>}
+          <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10">{tt('careLastSeen').replace('{t}', lastSeen)}</span>
+        </div>
+      </section>
+
+      {/* ---- today ---- */}
+      <section className="glass-panel rounded-[28px] p-5 border-white/60 dark:border-white/10">
+        <h2 className="text-[18px] font-black mb-3">{tt('careToday')}</h2>
+        {!d.meds.length ? <p className="text-zinc-500 font-bold py-2">{tt('careNoMeds')}</p>
+          : !d.slots.length ? <p className="text-zinc-500 font-bold py-2">{tt('careNoDosesToday')}</p>
+          : (
+            <ul className="space-y-2" data-testid="care-slots">
+              {d.slots.map((s, i) => {
+                const su = SLOT_UI[s.state];
+                const label = s.state === 'taken'
+                  ? (s.takenAt ? tt('careSlot_taken').replace('{t}', time(s.takenAt)) : tt('careSlot_takenNoTime'))
+                  : tt('careSlot_' + s.state);
+                return (
+                  <li key={i} data-state={s.state} className="flex items-center gap-3 p-3 rounded-2xl bg-white/60 dark:bg-white/5 border border-black/5 dark:border-white/10">
+                    <span className="w-14 shrink-0 text-center font-black text-[18px] tabular-nums">{s.time}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold truncate">{s.medName}{s.dosage && <span className="text-zinc-500 font-semibold"> · {s.dosage}</span>}</p>
+                      <span className={cn('inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-lg text-[12px] font-black', su.cls)}>
+                        <span aria-hidden>{su.emoji}</span>{label}
+                        {s.state === 'taken' && s.method && <span title={tt('careM_' + s.method)}>· {METHOD_EMOJI[s.method]} {tt('careM_' + s.method)}</span>}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+      </section>
+
+      {/* ---- statistics ---- */}
+      <section className="grid grid-cols-3 gap-2.5">
+        <Kpi icon={<CalendarDays className="w-4 h-4" />} label={tt('careWeek')} value={a.week} />
+        <Kpi icon={<Activity className="w-4 h-4" />} label={tt('careMonth')} value={month} />
+        <div className="glass-panel rounded-[22px] p-3.5 border-white/60 dark:border-white/10">
+          <p className="text-[11px] font-black text-zinc-500 flex items-center gap-1"><Flame className="w-4 h-4 text-amber-500" />{tt('careStreak')}</p>
+          <p className="mt-1 text-[26px] font-black text-amber-600 dark:text-amber-400">{p.streak}</p>
+        </div>
+      </section>
+
+      <section className="glass-panel rounded-[28px] p-5 border-white/60 dark:border-white/10">
+        <h2 className="text-[16px] font-black mb-2">{tt('careChart30')}</h2>
+        <div className="h-36 -mx-1">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={a.daily} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+              <XAxis dataKey="label" tick={{ fontSize: 9, fill: isDark ? '#94a3b8' : '#71717a' }} interval={6} tickLine={false} axisLine={false} />
+              <Tooltip cursor={{ fill: 'rgba(124,58,237,0.08)' }} formatter={(_v: any, _n: any, item: any) => [item?.payload?.expected ? `${item.payload.taken}/${item.payload.expected}` : '—', '']} />
+              <Bar dataKey="shown" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                {a.daily.map((x, i) => <Cell key={i} fill={x.expected === 0 ? (isDark ? '#334155' : '#e2e8f0') : x.rate === 100 ? '#34d399' : x.rate! > 0 ? '#fbbf24' : '#f87171'} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2.5">
+          <div className="rounded-2xl bg-white/60 dark:bg-white/5 p-3">
+            <p className="text-[11px] font-black text-zinc-500 flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{tt('careWorstTime')}</p>
+            {a.punct.worstTime
+              ? <p className="mt-0.5 font-black text-[17px]">{a.punct.worstTime} <span className="text-[12px] text-amber-600">+{a.punct.worstDelay} {tt('careMin')}</span></p>
+              : <p className="mt-1 text-[13px] font-bold text-zinc-500">{tt('careWorstNone')}</p>}
+          </div>
+          <div className="rounded-2xl bg-white/60 dark:bg-white/5 p-3">
+            <p className="text-[11px] font-black text-zinc-500">{tt('careAvgDelay')}</p>
+            <p className="mt-0.5 font-black text-[17px]">{a.punct.total ? `${a.punct.avgDelay} ${tt('careMin')}` : '—'}</p>
+          </div>
+        </div>
+      </section>
+
+      {/* same card as the patient's, worded for the relative ("the patient's medicines") */}
+      <RefillCard meds={d.meds} t={(k: string) => tt(k === 'refillSubtitle' ? 'careRefillSubtitle' : k)} />
+
+      <button onClick={() => setReport(true)} className="w-full h-14 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-black flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20">
+        <FileText className="w-5 h-5" />{tt('careFullReport')}
+      </button>
+
+      <p className="text-[12px] text-zinc-500 font-medium flex gap-1.5"><ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />{tt('carePrivacyCaregiver')}</p>
+      <p className="text-center text-[12px] text-zinc-500 font-medium">{tt('careAutoUpdate')}</p>
+      <button onClick={stop} className="w-full h-12 rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400 font-bold flex items-center justify-center gap-2"><UserMinus className="w-4 h-4" />{tt('careStopFollow')}</button>
+
+      {report && <DoctorReport user={{ fullName: p.fullName, birthDate: p.birthDate }} meds={d.meds} reports={[]} t={tt} language={language} onClose={() => setReport(false)} />}
+    </div>
+  );
+}
+
+function Kpi({ icon, label, value }: { icon: React.ReactNode; label: string; value: number | null }) {
+  const tone = value === null ? 'text-zinc-400' : value >= 80 ? 'text-emerald-600 dark:text-emerald-400' : value >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400';
+  return (
+    <div className="glass-panel rounded-[22px] p-3.5 border-white/60 dark:border-white/10">
+      <p className="text-[11px] font-black text-zinc-500 flex items-center gap-1 leading-tight">{icon}{label}</p>
+      <p className={cn('mt-1 text-[26px] font-black', tone)}>{value === null ? '—' : `${value}%`}</p>
+    </div>
+  );
+}

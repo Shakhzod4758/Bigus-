@@ -41,6 +41,7 @@ import {
   RotateCcw,
   Trash2,
   BellRing,
+  Users,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PlantGrowth } from './PlantGrowth';
@@ -85,6 +86,8 @@ import Pharmacies from './Pharmacies';
 import VideoLessons from './VideoLessons';
 import Shop from './Shop';
 import Landing from './Landing';
+// "Mening yaqinlarim" (Yaqinlar nazorati) — loaded only when opened (it brings the QR library).
+const FamilyModal = lazyWithReload(() => import('./care/FamilyModal'));
 
 // Honest, empty-until-real-data defaults. These used to be filled with
 // impressive-looking fake numbers (14-day streak, 450 coins, two demo
@@ -208,6 +211,7 @@ export default function Dashboard() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
+  const [isFamilyOpen, setIsFamilyOpen] = useState(false);
   const [isRegistrationModalOpen, setIsRegistrationModalOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -672,7 +676,7 @@ export default function Dashboard() {
           </button>
 
           <button
-            onClick={() => setIsProfileModalOpen(true)}
+            onClick={() => setIsProfileModalOpen(true)} data-testid="open-profile" aria-label={stats.fullName || 'Profil'}
             className="w-8 h-8 md:w-10 md:h-10 rounded-full bg-gradient-to-br from-[#FCD34D] to-[#F59E0B] text-amber-950 flex items-center justify-center text-[11px] md:text-[14px] font-bold shadow-lg shadow-amber-500/30 border-2 border-white/50 dark:border-white/20 shrink-0 hover:scale-110 transition-transform active:scale-95">
             {stats.fullName?.split(' ').map(n => n[0]).join('') || 'U'}
           </button>
@@ -1374,6 +1378,7 @@ export default function Dashboard() {
 
       <AnimatePresence>
         {isReportOpen && <DoctorMessageModal t={t} meds={meds} locale={locale} onClose={() => setIsReportOpen(false)} />}
+        {isFamilyOpen && <Suspense fallback={null}><FamilyModal onClose={() => setIsFamilyOpen(false)} /></Suspense>}
       </AnimatePresence>
 
       {/* Profile Modal */}
@@ -1424,6 +1429,11 @@ export default function Dashboard() {
                   <ChevronRight className="w-5 h-5 text-zinc-400" />
                 </button>
                 <TelegramLinkButton t={t} />
+                <button onClick={() => { setIsProfileModalOpen(false); setIsFamilyOpen(true); }} data-testid="open-family"
+                  className="w-full flex items-center justify-between p-4 bg-violet-50 dark:bg-violet-500/10 rounded-[20px] text-violet-700 dark:text-violet-300">
+                  <span className="font-bold flex items-center gap-3"><Users className="w-5 h-5" /> {t('careFamilyBtn')}</span>
+                  <ChevronRight className="w-5 h-5" />
+                </button>
                 <button onClick={() => { setIsProfileModalOpen(false); setIsReportOpen(true); }} className="w-full flex items-center justify-between p-4 bg-rose-50 dark:bg-rose-500/10 rounded-[20px] text-rose-600 dark:text-rose-300">
                   <span className="font-bold flex items-center gap-3"><MessageSquare className="w-5 h-5" /> {t('reportTitle' as any)}</span>
                   <ChevronRight className="w-5 h-5" />

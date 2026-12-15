@@ -1,6 +1,6 @@
 // Thin client for the BIGUS backend (server/index.ts). Replaces Firebase.
-export type SessionKind = 'patient' | 'staff';
-const KEY: Record<SessionKind, string> = { patient: 'bigus_patient_token', staff: 'bigus_staff_token' };
+export type SessionKind = 'patient' | 'staff' | 'caregiver';
+const KEY: Record<SessionKind, string> = { patient: 'bigus_patient_token', staff: 'bigus_staff_token', caregiver: 'bigus_care_token' };
 
 export const tokens = {
   get(kind: SessionKind): string | null {
@@ -20,7 +20,7 @@ type Opts = { method?: string; body?: any; as?: SessionKind };
 export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  const kind = opts.as ?? (path.startsWith('/api/admin') ? 'staff' : 'patient');
+  const kind = opts.as ?? (path.startsWith('/api/admin') ? 'staff' : path.startsWith('/api/care/') ? 'caregiver' : 'patient');
   const token = tokens.get(kind);
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;

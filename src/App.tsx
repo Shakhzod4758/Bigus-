@@ -16,6 +16,8 @@ import { LoadingSpinner } from './components/LoadingSpinner';
 // Patients (the vast majority of visits) never load the doctor/admin panel,
 // so keep it out of their initial bundle.
 const AdminPanel = lazyWithReload(() => import('./components/AdminPanel'));
+// Relatives' side (Yaqinlar nazorati): its own small app, loaded only on /#/care.
+const CareApp = lazyWithReload(() => import('./components/care/CareApp'));
 
 // Admin pages need a real staff session (checked again by the server on every request).
 function PrivateRoute({ children }: { children: React.ReactNode }) {
@@ -55,6 +57,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/admin/login" element={<AdminLogin />} />
+            <Route path="/care/*" element={<Suspense fallback={<LoadingSpinner />}><CareApp /></Suspense>} />
             <Route path="/admin" element={
               <PrivateRoute>
                 <Suspense fallback={<LoadingSpinner />}>

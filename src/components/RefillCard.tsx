@@ -10,7 +10,8 @@ import { cn } from '../lib/utils';
 
 type T = (k: any) => string;
 
-export default function RefillCard({ meds, t, onFind }: { meds: any[]; t: T; onFind: (name: string) => void }) {
+// onFind is optional: a relative's view (Yaqinlar nazorati) shows the supply without the pharmacy button.
+export default function RefillCard({ meds, t, onFind }: { meds: any[]; t: T; onFind?: (name: string) => void }) {
   const rows = meds
     .filter(m => m.status === 'active')
     .map(m => {
@@ -54,13 +55,13 @@ export default function RefillCard({ meds, t, onFind }: { meds: any[]; t: T; onF
               <div className="mt-2.5 h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
                 <div className={cn('h-full rounded-full', enough ? 'bg-emerald-400' : low ? 'bg-red-400' : 'bg-amber-400')} style={{ width: `${Math.max(4, share * 100)}%` }} />
               </div>
-              <button onClick={() => onFind(m.customName)}
+              {onFind && <button onClick={() => onFind(m.customName)}
                 className={cn('mt-3 w-full rounded-xl font-bold flex items-center justify-center gap-1.5 transition-colors',
                   low ? 'py-2.5 text-[13px] bg-red-500 hover:bg-red-600 text-white'
                     : mid ? 'py-2.5 text-[13px] bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300'
                     : 'py-1.5 text-[12px] text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/10')}>
                 <MapPin className="w-4 h-4" /> {t('refillFind')}
-              </button>
+              </button>}
             </div>
           );
         })}

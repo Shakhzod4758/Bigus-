@@ -2,13 +2,17 @@
  * Patient side of "Eslatish": when a relative nudges, a card appears on the patient's screen —
  * "Qizingiz Dilnoza eslatyapti: Amlodipin ichish vaqti". Being on screen (app visible) marks it
  * seen, so the relative's page turns "Yuborildi" into "Ko'rildi ✓".
- * Polls every 8 seconds while the app is open and visible.
+ * Polls every 2 seconds while the app is open, visible and a relative is connected (so the nudge
+ * shows in under 3 seconds — fast enough in front of the jury), every 30 seconds otherwise.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BellRing } from 'lucide-react';
 import { api, poll } from '../../lib/api';
 import { useLanguage } from '../../contexts/LanguageContext';
+
+export const NUDGE_POLL_FAST_MS = 2_000;  // a relative is connected
+export const NUDGE_POLL_SLOW_MS = 30_000; // nobody follows this patient (yet)
 
 type Nudge = { id: string; medName: string; time: string; createdAt: number; fromName: string; relation: string };
 
@@ -18,16 +22,23 @@ export default function NudgeBanner({ onTake }: { onTake?: () => void }) {
   const [queue, setQueue] = useState<Nudge[]>([]);
   const marked = useRef(new Set<string>());
 
+  const [watched, setWatched] = useState(false);
+  const inFlight = useRef(false);
   const load = useCallback(async () => {
+    if (inFlight.current) return; // a slow answer must not pile up requests
+    inFlight.current = true;
     try {
-      const r = await api<{ nudges: Nudge[] }>('/api/me/nudges');
+      const r = await api<{ nudges: Nudge[]; watched?: boolean }>('/api/me/nudges');
+      setWatched(!!r.watched);
       setQueue(prev => {
         const shown = new Set(prev.map(n => n.id));
         return [...prev, ...r.nudges.filter(n => !shown.has(n.id))];
       });
     } catch { /* offline or signed out — try again on the next tick */ }
+    finally { inFlight.current = false; }
   }, []);
-  useEffect(() => { load(); return poll(load, 8_000); }, [load]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => poll(load, watched ? NUDGE_POLL_FAST_MS : NUDGE_POLL_SLOW_MS), [load, watched]);
 
   const current = queue[0];
   // On screen and the app is visible -> the relative sees "Ko'rildi ✓".

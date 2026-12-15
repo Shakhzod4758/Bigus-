@@ -104,10 +104,62 @@ test('alerts: warm short texts, the patient named as the relative would ("Onangi
   assert.equal(mum, 'Onangiz');
   assert.equal(whoForRelative({ firstName: 'Aziz', fatherName: 'Botirovich' }, 'son', uz), 'Otangiz');
   assert.equal(whoForRelative({ firstName: 'Aziz', fatherName: 'X' }, 'other', uz), 'Aziz');
-  assert.equal(alertText({ kind: 'daily', data: { taken: 3, total: 3, missed: 0 } }, mum, uz), 'Onangiz bugun 3 dozadan 3 tasini ichdi ✅');
+  assert.equal(alertText({ kind: 'daily', data: { taken: 3, total: 3, missed: 0 } }, mum, uz), 'Onangiz bugungi 3 dozaning 3 tasini ichdi ✅');
+  assert.equal(alertText({ kind: 'daily', data: { taken: 2, total: 2, missed: 0, next: '22:00' } }, mum, uz), 'Onangiz bugungi 2 dozaning 2 tasini ichdi ✅ · keyingisi 22:00 da');
   assert.match(alertText({ kind: 'daily', data: { taken: 2, total: 3, missed: 1 } }, mum, uz), /1 doza o'tkazib yuborildi — qo'ng'iroq qilib ko'ring/);
   assert.equal(alertText({ kind: 'missed', data: { med: 'Amlodipin', time: '08:00' } }, mum, uz), "Onangiz 08:00 dagi Amlodipin dozasini ichmadi — bir soatdan oshdi");
   // every alert key exists in all four languages
-  for (const k of ['careAlert_dailyOk', 'careAlert_dailyMiss', 'careAlert_missed', 'careAlert_refill', 'careWho_mother', 'careWho_father', 'careWho_spouse'])
+  for (const k of ['careAlert_dailyOk', 'careAlert_dailyMiss', 'careAlert_dailyNone', 'careAlert_dailyNext', 'careAlert_missed', 'careAlert_refill',
+    'careWho_mother', 'careWho_father', 'careWho_spouse', 'careWho_wife', 'careWho_husband'])
     for (const l of ['uz', 'uz-cyrl', 'ru', 'en']) assert.ok((translations as any)[k][l], `${k}.${l}`);
+});
+
+test('who: the word comes from the relation, the patronymic only picks its form', async () => {
+  const { whoForRelative } = await import('../src/lib/care.ts');
+  const { translations } = await import('../src/lib/i18n.ts');
+  const tr = (l: string) => (k: string) => (translations as any)[k][l];
+  const uz = tr('uz'), ru = tr('ru');
+  const woman = { firstName: 'Saodat', fatherName: 'Botirovna' };
+  const man = { firstName: 'Aziz', fatherName: "Akmal o'g'li" };
+  const unknown = { firstName: 'Nodira', fatherName: '' };
+  // children: mother / father; the name when the patronymic doesn't tell
+  assert.equal(whoForRelative(woman, 'daughter', uz), 'Onangiz');
+  assert.equal(whoForRelative(woman, 'son', uz), 'Onangiz');
+  assert.equal(whoForRelative(man, 'daughter', uz), 'Otangiz');
+  assert.equal(whoForRelative(unknown, 'son', uz), 'Nodira');
+  // spouse: never "Onangiz / Otangiz"
+  assert.equal(whoForRelative(woman, 'spouse', uz), "Turmush o'rtog'ingiz");
+  assert.equal(whoForRelative(man, 'spouse', uz), "Turmush o'rtog'ingiz");
+  assert.equal(whoForRelative(unknown, 'spouse', uz), "Turmush o'rtog'ingiz");
+  assert.equal(whoForRelative(woman, 'spouse', ru), 'Ваша жена');
+  assert.equal(whoForRelative(man, 'spouse', ru), 'Ваш муж');
+  assert.equal(whoForRelative(unknown, 'spouse', ru), 'Ваш(а) супруг(а)');
+  // any other relative: the patient's first name, whatever the patronymic says
+  assert.equal(whoForRelative(woman, 'other', uz), 'Saodat');
+  assert.equal(whoForRelative(man, 'other', uz), 'Aziz');
+  for (const rel of ['spouse', 'other']) for (const p of [woman, man]) {
+    assert.notEqual(whoForRelative(p, rel, uz), 'Onangiz');
+    assert.notEqual(whoForRelative(p, rel, uz), 'Otangiz');
+  }
+});
+
+test('21:00 summary: only doses whose time has passed count; a later dose is "next", never missed', async () => {
+  const { dailySummary, alertText } = await import('../src/lib/care.ts');
+  const { translations } = await import('../src/lib/i18n.ts');
+  const uz = (k: string) => (translations as any)[k].uz;
+  // 08:00 and 14:00 taken, 22:00 still to come
+  const med = { ...course([{ at: at(8, 2), method: 'camera' }, { at: at(14, 1), method: 'manual' }]), scheduledTimes: ['08:00', '14:00', '22:00'] };
+  const slots = todaySlots([med], at(21, 0));
+  assert.deepEqual(slots.map(s => s.state), ['taken', 'taken', 'upcoming']);
+  const sum = dailySummary(slots);
+  assert.deepEqual(sum, { taken: 2, total: 2, missed: 0, next: '22:00' });
+  assert.equal(alertText({ kind: 'daily', data: sum }, 'Onangiz', uz), 'Onangiz bugungi 2 dozaning 2 tasini ichdi ✅ · keyingisi 22:00 da');
+  // a dose still inside its 60-minute grace (20:30 at 21:00) is not missed either
+  const late = { ...course([{ at: at(8, 2), method: 'camera' }]), scheduledTimes: ['08:00', '20:30'], frequencyKey: 'twiceDaily' };
+  const s2 = dailySummary(todaySlots([late], at(21, 0)));
+  assert.deepEqual(s2, { taken: 1, total: 1, missed: 0, next: '20:30' });
+  // nothing due yet at all
+  const s3 = dailySummary(todaySlots([{ ...course([]), scheduledTimes: ['22:00', '23:00', '23:30'] }], at(21, 0)));
+  assert.equal(s3.total, 0);
+  assert.equal(alertText({ kind: 'daily', data: s3 }, 'Aziz', uz), 'Aziz: bugungi dozalarning vaqti hali kelmadi · keyingisi 22:00 da');
 });

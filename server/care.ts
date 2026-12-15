@@ -21,7 +21,7 @@ import { db, newId, now, tx, medToApi } from './db.ts';
 import { hashSecret, verifySecret, createSession, requirePatient, requireCaregiver, MAX_ATTEMPTS, LOCK_MINUTES, audit } from './auth.ts';
 import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts';
 import { computeAdherenceInRange, computeStreak, dayIndexFor, pillsPerDay } from '../src/lib/adherence.ts';
-import { todaySlots, summarise, normPhone, RELATIONS, alertText, whoForRelative, DAILY_SUMMARY_AT, REFILL_WARN_DAYS, NUDGES_PER_DAY, NUDGE_GAP_MIN, type CareAlert } from '../src/lib/care.ts';
+import { todaySlots, summarise, dailySummary, normPhone, RELATIONS, alertText, whoForRelative, DAILY_SUMMARY_AT, REFILL_WARN_DAYS, NUDGES_PER_DAY, NUDGE_GAP_MIN, type CareAlert } from '../src/lib/care.ts';
 import { translations } from '../src/lib/i18n.ts';
 import { sendMessage, telegramConfigured, getBotUsername, caregiverLinkCode, notifyPatient } from './telegram.ts';
 import { analyse } from '../src/lib/insights.ts';
@@ -66,9 +66,11 @@ export function syncCareEvents(patientId: string, at = new Date()): number[] {
   // 1) a dose more than 60 minutes late
   for (const sl of slots) if (sl.state === 'missed') add('missed', `${day}|${sl.medId}|${sl.time}`, { med: sl.medName, dosage: sl.dosage, time: sl.time, medId: sl.medId, day });
   // 2) the day's summary at 21:00
-  if (hhmm(at) >= DAILY_SUMMARY_AT) {
-    const sum = summarise(slots);
-    if (sum.total) add('daily', day, { taken: sum.taken, total: sum.total, missed: sum.missed, day });
+  //    Only doses whose time has passed are counted; a later dose (22:00) is named as "next",
+  //    never as missed. Nothing scheduled today -> no summary.
+  if (hhmm(at) >= DAILY_SUMMARY_AT && slots.some(s => s.state !== 'skipped')) {
+    const sum = dailySummary(slots);
+    add('daily', day, { taken: sum.taken, total: sum.total, missed: sum.missed, next: sum.next, day });
   }
   // 3) medicine runs out in under 3 days, before the course ends (once per prescription)
   for (const m of meds) {
@@ -118,7 +120,7 @@ function alertsFor(link: any, slotsNow: ReturnType<typeof todaySlots>): CareAler
     const data = JSON.parse(r.data || '{}');
     const resolved = r.kind === 'missed' && data.day === today
       ? slotsNow.some(sl => sl.medId === data.medId && sl.time === data.time && sl.state === 'taken') : undefined;
-    return { id: r.id, kind: r.kind, createdAt: r.created_at, unread: r.created_at > seen, resolved, data: { med: data.med, dosage: data.dosage, time: data.time, taken: data.taken, total: data.total, missed: data.missed, days: data.days } };
+    return { id: r.id, kind: r.kind, createdAt: r.created_at, unread: r.created_at > seen, resolved, data: { med: data.med, dosage: data.dosage, time: data.time, taken: data.taken, total: data.total, missed: data.missed, days: data.days, next: data.next ?? null } };
   });
 }
 
@@ -208,8 +210,11 @@ export function registerCareRoutes(app: express.Express) {
     return { ok: true };
   }));
 
-  // Nudges from relatives not yet seen (last 12 hours). Polled often by the patient's app.
+  // Nudges from relatives not yet seen (last 12 hours). The patient's app polls this every
+  // 2 seconds while it is open AND a relative is connected (`watched`), every 30 s otherwise —
+  // so a nudge reaches the patient's screen in under 3 seconds. Two indexed lookups, very cheap.
   app.get('/api/me/nudges', requirePatient, wrap((req) => ({
+    watched: !!db.prepare('SELECT 1 FROM care_links WHERE patient_id = ? LIMIT 1').get(req.patient.id),
     nudges: db.prepare(`SELECT n.id, n.med_name AS medName, n.time, n.created_at AS createdAt, c.name AS fromName, l.relation
       FROM care_nudges n JOIN caregivers c ON c.id = n.caregiver_id
       JOIN care_links l ON l.caregiver_id = n.caregiver_id AND l.patient_id = n.patient_id

@@ -70,3 +70,13 @@ test('medicine running out (under 3 days, before the course ends) warns once', (
   syncCareEvents('p3', at(8));
   assert.equal(events('p3').filter(e => e.kind === 'refill').length, 0);
 });
+
+test('21:00 summary counts only doses already due; the 22:00 dose is "next", not missed', () => {
+  addPatient('p4');
+  addMed('m4', 'p4', { times: ['08:00', '14:00', '22:00'], freq: 'thriceDaily', taken: [3, 3, 2], total: 30 });
+  syncCareEvents('p4', at(21, 0));
+  const daily = events('p4').filter(e => e.kind === 'daily');
+  assert.equal(daily.length, 1);
+  const d = JSON.parse(daily[0].data);
+  assert.deepEqual([d.taken, d.total, d.missed, d.next], [2, 2, 0, '22:00']);
+});

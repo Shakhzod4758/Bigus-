@@ -135,7 +135,7 @@ export function dayKeyTz(ms: number, tz: string = PATIENT_TZ): string {
 export type AlertKind = 'missed' | 'daily' | 'refill';
 export interface CareAlert {
   id: number; kind: AlertKind; createdAt: number; unread: boolean; resolved?: boolean;
-  data: { med?: string; dosage?: string; time?: string; taken?: number; total?: number; missed?: number; days?: number };
+  data: { med?: string; dosage?: string; time?: string; taken?: number; total?: number; missed?: number; days?: number; next?: string | null };
 }
 
 // Uzbek patronymics tell mother from father: "...ovna / ...evna / ... qizi" vs "...ovich / ... o'g'li".
@@ -146,25 +146,45 @@ export function genderFromPatronymic(fatherName: string): 'f' | 'm' | null {
   return null;
 }
 
-// How the alert names the patient for this relative: "Onangiz", "Otangiz", "Turmush o'rtog'ingiz" — or the first name.
+// How the alert names the patient for this relative. The WORD is chosen by the relation; the
+// patronymic only says which form of it ("...ovna" -> mother / wife, "...ovich" -> father / husband):
+//   daughter / son -> "Onangiz" / "Otangiz" (first name if the patronymic doesn't tell)
+//   spouse         -> "Turmush o'rtog'ingiz" (ru/en: "Ваша жена" / "Your husband" when known)
+//   other          -> the patient's first name
+// "Onangiz / Otangiz" is never used for a spouse or another relative, whatever the patronymic says.
 export function whoForRelative(p: { firstName: string; fatherName: string }, relation: string, t: (k: string) => string): string {
-  if (relation === 'spouse') return t('careWho_spouse');
-  if (relation === 'daughter' || relation === 'son') {
-    const g = genderFromPatronymic(p.fatherName);
-    if (g) return t(g === 'f' ? 'careWho_mother' : 'careWho_father');
-  }
+  const g = genderFromPatronymic(p.fatherName);
+  if (relation === 'daughter' || relation === 'son') return g ? t(g === 'f' ? 'careWho_mother' : 'careWho_father') : p.firstName;
+  if (relation === 'spouse') return t(g === 'f' ? 'careWho_wife' : g === 'm' ? 'careWho_husband' : 'careWho_spouse');
   return p.firstName;
 }
 
 // The warm, short text of an alert (same wording in the app and in Telegram).
+// The daily summary counts only doses whose time has passed ("bugungi 2 dozaning 2 tasini ichdi")
+// and names the next one ("· keyingisi 22:00 da"), so a dose not yet due never reads as missed.
 export function alertText(a: Pick<CareAlert, 'kind' | 'data'>, who: string, t: (k: string) => string): string {
   const fill = (k: string) => t(k)
     .replace('{who}', who).replace('{med}', a.data.med || '').replace('{time}', a.data.time || '')
     .replace('{taken}', String(a.data.taken ?? 0)).replace('{total}', String(a.data.total ?? 0))
-    .replace('{missed}', String(a.data.missed ?? 0)).replace('{days}', String(a.data.days ?? 0));
-  if (a.kind === 'daily') return fill((a.data.missed ?? 0) > 0 ? 'careAlert_dailyMiss' : 'careAlert_dailyOk');
+    .replace('{missed}', String(a.data.missed ?? 0)).replace('{days}', String(a.data.days ?? 0))
+    .replace('{next}', a.data.next || '');
+  if (a.kind === 'daily') {
+    const base = (a.data.total ?? 0) === 0 ? fill('careAlert_dailyNone')
+      : fill((a.data.missed ?? 0) > 0 ? 'careAlert_dailyMiss' : 'careAlert_dailyOk');
+    return a.data.next && (a.data.total ?? 0) > 0 ? `${base} · ${fill('careAlert_dailyNext')}` : base;
+  }
   if (a.kind === 'refill') return fill('careAlert_refill');
   return fill('careAlert_missed');
+}
+
+// The 21:00 summary: only doses whose time has already passed count. A dose still inside its
+// 60-minute grace or not yet due is neither "taken" nor "missed" here — it becomes "next".
+export function dailySummary(slots: DoseSlot[]): { taken: number; total: number; missed: number; next: string | null } {
+  const counted = slots.filter(s => s.state !== 'skipped');
+  const taken = counted.filter(s => s.state === 'taken').length;
+  const missed = counted.filter(s => s.state === 'missed').length;
+  const next = counted.find(s => s.state === 'due' || s.state === 'upcoming')?.time ?? null;
+  return { taken, total: taken + missed, missed, next };
 }
 
 export const DAILY_SUMMARY_AT = '21:00';   // Tashkent time

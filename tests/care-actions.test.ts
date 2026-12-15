@@ -134,9 +134,12 @@ test('"Eslatish": the patient gets it, seeing it flips "Yuborildi" to "Ko\'rildi
 
   const inbox = await call('GET', '/api/me/nudges', patient.token);
   assert.equal(inbox.body.nudges.length, 1);
+  assert.equal(inbox.body.watched, true, 'a relative is connected -> the app polls every 2 s');
   const n = inbox.body.nudges[0];
   assert.deepEqual([n.fromName, n.relation, n.medName, n.time], ['Dilnoza', 'daughter', 'Lizinopril', '23:59']);
-  assert.equal((await call('GET', '/api/me/nudges', other.token)).body.nudges.length, 0, 'another patient does not get it');
+  const otherInbox = await call('GET', '/api/me/nudges', other.token);
+  assert.equal(otherInbox.body.nudges.length, 0, 'another patient does not get it');
+  assert.equal(otherInbox.body.watched, false, 'nobody follows them -> slow polling');
 
   let det = await call('GET', `/api/care/patients/${patient.id}`, care);
   assert.equal(det.body.nudges.at(-1).seenAt, null, '"Yuborildi"');

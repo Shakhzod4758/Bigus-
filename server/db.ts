@@ -194,6 +194,24 @@ CREATE TABLE IF NOT EXISTS care_links (
 CREATE INDEX IF NOT EXISTS idx_care_links_caregiver ON care_links(caregiver_id);
 
 -- one-time 6-digit codes the patient hands out (only a hash is kept), valid 24 hours
+-- alerts for relatives: one row per event (missed dose / daily summary / medicine running out),
+-- de-duplicated by (patient, kind, key). Each relative's "read up to" time is in care_reads.
+CREATE TABLE IF NOT EXISTS care_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                  -- missed | daily | refill
+  key TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  UNIQUE (patient_id, kind, key)
+);
+CREATE TABLE IF NOT EXISTS care_reads (
+  caregiver_id TEXT NOT NULL REFERENCES caregivers(id) ON DELETE CASCADE,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  seen_until INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (caregiver_id, patient_id)
+);
+
 CREATE TABLE IF NOT EXISTS care_invites (
   code_hash TEXT PRIMARY KEY,
   patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,

@@ -18,6 +18,7 @@ import { DEMO_ADMIN, DEMO_DOCTOR, DEMO_PATIENT, DEMO_COPY_HOURS } from './demo-c
 import { HttpError, bad, wrap, str, limit } from './http.ts';
 import { registerCareRoutes } from './care.ts';
 import { recordDose } from './doses.ts';
+import { freshenToday } from './demo-today.ts';
 
 // Public demo site (server/demo.ts sets this): one-click sign-in for judges, and
 // actions that would spoil the demo for the next visitor are switched off.
@@ -214,6 +215,8 @@ function demoPatientSession(req: express.Request) {
       insertRow('reports', { ...r, id: newId(), patient_id: id, medication_id: r.medication_id ? medMap.get(r.medication_id) ?? null : null });
     for (const r of db.prepare('SELECT * FROM redemptions WHERE patient_id = ?').all(base.id) as any[])
       insertRow('redemptions', { ...r, id: newId(), patient_id: id });
+    // a realistic "today" with one dose already missed (server/demo-today.ts)
+    freshenToday(id);
   });
   return { token: createSession('patient', id), user: patientToApi(getPatient(id)) };
 }

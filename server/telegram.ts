@@ -44,6 +44,14 @@ export function linkCodeFor(patientId: string): string {
   return code;
 }
 
+export function caregiverLinkCode(caregiverId: string): string {
+  const row = db.prepare('SELECT telegram_link_code FROM caregivers WHERE id = ?').get(caregiverId) as any;
+  if (row?.telegram_link_code) return row.telegram_link_code;
+  const code = crypto.randomBytes(9).toString('base64url');
+  db.prepare('UPDATE caregivers SET telegram_link_code = ? WHERE id = ?').run(code, caregiverId);
+  return code;
+}
+
 export function notifyPatient(patientId: string, text: string) {
   const p = db.prepare('SELECT telegram_chat_id FROM patients WHERE id = ?').get(patientId) as any;
   if (p?.telegram_chat_id) sendMessage(p.telegram_chat_id, text);
@@ -61,8 +69,13 @@ async function pollUpdates() {
       const chatId = String(msg.chat.id);
       const m = msg.text.match(/^\/start(?:\s+(\S+))?/);
       if (m && m[1]) {
+        // a patient's code first; otherwise "c_<code>" of a relative (Yaqinlar nazorati)
         const p = db.prepare('SELECT * FROM patients WHERE telegram_link_code = ?').get(m[1]) as any;
-        if (p) {
+        const c = !p && m[1].startsWith('c_') ? db.prepare('SELECT * FROM caregivers WHERE telegram_link_code = ?').get(m[1].slice(2)) as any : null;
+        if (c) {
+          db.prepare('UPDATE caregivers SET telegram_chat_id = ?, telegram_link_code = NULL WHERE id = ?').run(chatId, c.id);
+          await sendMessage(chatId, `✅ <b>BIGUS · Yaqinlar nazorati</b>: ${esc(c.name)}, Telegram ulandi! Yaqiningiz dozani o'tkazib yuborsa, shu yerga xabar keladi.`);
+        } else if (p) {
           db.prepare('UPDATE patients SET telegram_chat_id = ?, telegram_link_code = NULL, telegram_username = COALESCE(NULLIF(?, \'\'), telegram_username) WHERE id = ?')
             .run(chatId, msg.from?.username || '', p.id);
           await sendMessage(chatId, `✅ <b>BIGUS</b>: ${esc(p.first_name)}, Telegram ulandi! Endi dori ichish vaqtida shu yerga eslatma keladi.`);
@@ -73,6 +86,7 @@ async function pollUpdates() {
         await sendMessage(chatId, "Salom! Eslatmalarni olish uchun BIGUS ilovasidagi «Telegramni ulash» tugmasini bosing.");
       } else if (msg.text === '/stop') {
         db.prepare('UPDATE patients SET telegram_chat_id = NULL WHERE telegram_chat_id = ?').run(chatId);
+        db.prepare('UPDATE caregivers SET telegram_chat_id = NULL WHERE telegram_chat_id = ?').run(chatId);
         await sendMessage(chatId, "Eslatmalar o'chirildi.");
       }
     }

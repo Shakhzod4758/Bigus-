@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Routes, Route, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
-import { HeartHandshake, LogOut, Plus, ChevronRight, Flame, Sun, Moon, ShieldCheck, ArrowLeft, Link2 } from 'lucide-react';
+import { HeartHandshake, LogOut, Plus, ChevronRight, Flame, Sun, Moon, ShieldCheck, ArrowLeft, Link2, Bell, Send, BellRing } from 'lucide-react';
 import { api, poll, tokens, ApiError } from '../../lib/api';
 import { RELATIONS } from '../../lib/care';
 import { type Language } from '../../lib/i18n';
@@ -16,7 +16,7 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import CarePatient from './CarePatient';
 import { STATUS_UI, useT, type CareSummary } from './shared';
 
-type Me = { caregiver: { id: string; name: string; phone: string }; patients: CareSummary[] };
+type Me = { caregiver: { id: string; name: string; phone: string; telegramLinked: boolean }; patients: CareSummary[]; features?: { telegram: boolean } };
 
 function useTheme() {
   const [dark, setDark] = useState(() => {
@@ -187,7 +187,24 @@ function Home({ me, refresh }: { me: Me; refresh: () => void }) {
         <Plus className="w-5 h-5" />{tt('careAddPatient')}
       </button>
       <p className="text-center text-[12px] text-zinc-500 font-medium">{tt('careAutoUpdate')}</p>
+      {me.features?.telegram && <TelegramLink linked={me.caregiver.telegramLinked} refresh={refresh} />}
     </div>
+  );
+}
+
+// Optional: alerts also in Telegram (only when the clinic bot is configured).
+function TelegramLink({ linked, refresh }: { linked: boolean; refresh: () => void }) {
+  const { tt } = useT();
+  if (linked) return <p className="text-center text-[13px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1.5"><BellRing className="w-4 h-4" />{tt('careTgLinked')}</p>;
+  const link = async () => {
+    try {
+      const r = await api<{ url: string }>('/api/care/telegram-link', { body: {} });
+      window.open(r.url, '_blank', 'noopener');
+      [5000, 15000, 30000].forEach(ms => setTimeout(refresh, ms));
+    } catch { /* bot is off */ }
+  };
+  return (
+    <button onClick={link} className="w-full h-12 rounded-2xl bg-sky-500/10 text-sky-700 dark:text-sky-300 font-bold flex items-center justify-center gap-2"><Send className="w-4 h-4" />{tt('careTgLink')}</button>
   );
 }
 
@@ -205,6 +222,10 @@ function PatientCard({ p, onOpen }: { p: CareSummary; onOpen: () => void }) {
           <p className={cn('text-[15px] font-black', ui.text)}>{tt('careSt_' + p.today.status)}</p>
           <p className="text-[12px] text-zinc-500 font-bold">{tt('careYouAre').replace('{rel}', tt('careRel_' + p.relation))}</p>
         </div>
+        {p.unread > 0 && (
+          <span className="shrink-0 min-w-[30px] h-[30px] px-1.5 rounded-full bg-red-500 text-white text-[13px] font-black flex items-center justify-center gap-0.5 shadow-lg shadow-red-500/40 animate-pulse"
+            data-testid="care-unread" aria-label={`${tt('careAlertsTitle')}: ${p.unread}`}><Bell className="w-3.5 h-3.5" />{p.unread}</span>
+        )}
         <ChevronRight className="w-5 h-5 text-zinc-400 shrink-0" />
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5 text-[12px] font-bold">

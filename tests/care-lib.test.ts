@@ -91,3 +91,23 @@ test("patient time zone: a moment is shown in Tashkent time, whatever the browse
   assert.equal(dayKeyTz(moment.getTime()), '2026-12-16');
   assert.equal(fmtTimeTz(moment.getTime(), 'Europe/Moscow'), '23:30');
 });
+
+test('alerts: warm short texts, the patient named as the relative would ("Onangiz")', async () => {
+  const { alertText, whoForRelative, genderFromPatronymic } = await import('../src/lib/care.ts');
+  const { translations } = await import('../src/lib/i18n.ts');
+  const uz = (k: string) => (translations as any)[k].uz;
+  assert.equal(genderFromPatronymic('Botirovna'), 'f');
+  assert.equal(genderFromPatronymic("Akmal qizi"), 'f');
+  assert.equal(genderFromPatronymic('Botirovich'), 'm');
+  assert.equal(genderFromPatronymic("Akmal o‘g‘li"), 'm');
+  const mum = whoForRelative({ firstName: 'Saodat', fatherName: 'Botirovna' }, 'daughter', uz);
+  assert.equal(mum, 'Onangiz');
+  assert.equal(whoForRelative({ firstName: 'Aziz', fatherName: 'Botirovich' }, 'son', uz), 'Otangiz');
+  assert.equal(whoForRelative({ firstName: 'Aziz', fatherName: 'X' }, 'other', uz), 'Aziz');
+  assert.equal(alertText({ kind: 'daily', data: { taken: 3, total: 3, missed: 0 } }, mum, uz), 'Onangiz bugun 3 dozadan 3 tasini ichdi ✅');
+  assert.match(alertText({ kind: 'daily', data: { taken: 2, total: 3, missed: 1 } }, mum, uz), /1 doza o'tkazib yuborildi — qo'ng'iroq qilib ko'ring/);
+  assert.equal(alertText({ kind: 'missed', data: { med: 'Amlodipin', time: '08:00' } }, mum, uz), "Onangiz 08:00 dagi Amlodipin dozasini ichmadi — bir soatdan oshdi");
+  // every alert key exists in all four languages
+  for (const k of ['careAlert_dailyOk', 'careAlert_dailyMiss', 'careAlert_missed', 'careAlert_refill', 'careWho_mother', 'careWho_father', 'careWho_spouse'])
+    for (const l of ['uz', 'uz-cyrl', 'ru', 'en']) assert.ok((translations as any)[k][l], `${k}.${l}`);
+});

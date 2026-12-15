@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, client, ADMIN, todayStr, type TestServer } from './helpers.ts';
+import { zonedNow } from '../src/lib/care.ts';
 
 let srv: TestServer;
 let call: ReturnType<typeof client>;
@@ -92,4 +93,35 @@ test('the patient\'s own marking still works and still earns coins', async () =>
   assert.equal(r.status, 200, r.text);
   assert.equal(r.body.reward, 25);
   assert.equal(r.body.user.hCoins, before + 25);
+});
+
+// ---------------------------------------------------------------- alerts
+test('alerts: a dose missed by over an hour shows as unread at once, is read once opened, resolves when taken', async (t) => {
+  const z = zonedNow('Asia/Tashkent');                 // the server works in the patient's time
+  if (z.getHours() < 2) return t.skip('too early in Tashkent for a dose 2 hours ago');
+  const time = `${String(z.getHours() - 2).padStart(2, '0')}:00`;
+  const y = new Date(z); y.setDate(y.getDate() - 1);   // started yesterday, so today's dose counts
+  const kap = await assign(patient.id, { name: 'Kaptopril', frequencyKey: 'onceDaily', scheduledTimes: [time], startDate: todayStr(y) });
+
+  const me = await call('GET', '/api/care/me', care);
+  assert.ok(me.body.patients[0].unread >= 1, 'red badge count');
+  const det = await call('GET', `/api/care/patients/${patient.id}`, care);
+  const mine = det.body.alerts.filter((a: any) => a.kind === 'missed' && a.data.med === 'Kaptopril');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].unread, true);
+  assert.equal(mine[0].data.time, time);
+  assert.equal(mine[0].resolved, false);
+
+  // a relative of nobody cannot touch it
+  assert.equal((await call('POST', `/api/care/patients/${patient.id}/alerts/read`, stranger, {})).status, 404);
+  assert.equal((await call('POST', `/api/care/patients/${patient.id}/alerts/read`, care, {})).status, 200);
+  assert.equal((await call('GET', '/api/care/me', care)).body.patients[0].unread, 0);
+
+  // the patient takes it late -> "keyin ichildi"; polling again never duplicates the alert
+  assert.equal((await call('POST', '/api/doses', patient.token, { medId: kap, method: 'manual' })).status, 200);
+  const again = await call('GET', `/api/care/patients/${patient.id}`, care);
+  const after = again.body.alerts.filter((a: any) => a.kind === 'missed' && a.data.med === 'Kaptopril');
+  assert.equal(after.length, 1);
+  assert.equal(after[0].resolved, true);
+  assert.equal(after[0].unread, false);
 });

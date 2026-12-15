@@ -20,8 +20,10 @@ import type express from 'express';
 import { db, newId, now, tx, medToApi } from './db.ts';
 import { hashSecret, verifySecret, createSession, requirePatient, requireCaregiver, MAX_ATTEMPTS, LOCK_MINUTES, audit } from './auth.ts';
 import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts';
-import { computeAdherenceInRange, computeStreak, dayIndexFor } from '../src/lib/adherence.ts';
-import { todaySlots, summarise, normPhone, RELATIONS } from '../src/lib/care.ts';
+import { computeAdherenceInRange, computeStreak, dayIndexFor, pillsPerDay } from '../src/lib/adherence.ts';
+import { todaySlots, summarise, normPhone, RELATIONS, alertText, whoForRelative, DAILY_SUMMARY_AT, REFILL_WARN_DAYS, type CareAlert } from '../src/lib/care.ts';
+import { translations } from '../src/lib/i18n.ts';
+import { sendMessage, telegramConfigured, getBotUsername, caregiverLinkCode } from './telegram.ts';
 import { analyse } from '../src/lib/insights.ts';
 import { recordDose } from './doses.ts';
 
@@ -44,8 +46,85 @@ function linkOr404(caregiverId: string, patientId: string) {
   return l;
 }
 
+// =================== alerts ===================
+// Events are found by looking at the patient's doses (no separate scheduler state to get out of
+// sync): every minute for every followed patient, and again whenever a relative opens the page,
+// so a missed dose shows up at once. Each event is stored once (UNIQUE patient/kind/key).
+const tUz = (k: string) => (translations as any)[k]?.uz ?? k;
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+export function syncCareEvents(patientId: string, at = new Date()): number[] {
+  const meds = patientMeds(patientId);
+  const day = localDay(at);
+  const slots = todaySlots(meds, at);
+  const ins = db.prepare('INSERT OR IGNORE INTO care_events(patient_id, kind, key, data, created_at) VALUES (?, ?, ?, ?, ?)');
+  const created: number[] = [];
+  const add = (kind: string, key: string, data: any) => {
+    const r = ins.run(patientId, kind, key, JSON.stringify(data), now());
+    if (r.changes) created.push(Number(r.lastInsertRowid));
+  };
+  // 1) a dose more than 60 minutes late
+  for (const sl of slots) if (sl.state === 'missed') add('missed', `${day}|${sl.medId}|${sl.time}`, { med: sl.medName, dosage: sl.dosage, time: sl.time, medId: sl.medId, day });
+  // 2) the day's summary at 21:00
+  if (hhmm(at) >= DAILY_SUMMARY_AT) {
+    const sum = summarise(slots);
+    if (sum.total) add('daily', day, { taken: sum.taken, total: sum.total, missed: sum.missed, day });
+  }
+  // 3) medicine runs out in under 3 days, before the course ends (once per prescription)
+  for (const m of meds) {
+    if (m.status !== 'active') continue;
+    const idx = dayIndexFor(m, at);
+    if (idx < 0 || idx >= m.durationDays) continue;
+    const daysLeft = Math.floor((m.remainingPills ?? 0) / Math.max(1, pillsPerDay(m)));
+    if (daysLeft < REFILL_WARN_DAYS && daysLeft < m.durationDays - idx) add('refill', `${m.id}|${m.totalPills}`, { med: m.customName, days: daysLeft });
+  }
+  return created;
+}
+
+// New events also go to the relatives' Telegram (only if the clinic bot is configured and the
+// relative linked it); without a token this is silently skipped — in-app alerts always work.
+function sendToTelegram(patientId: string, eventIds: number[]) {
+  if (!telegramConfigured || !eventIds.length) return;
+  const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(patientId) as any;
+  const rels = db.prepare(`SELECT c.telegram_chat_id AS chat, l.relation FROM care_links l JOIN caregivers c ON c.id = l.caregiver_id
+    WHERE l.patient_id = ? AND c.telegram_chat_id IS NOT NULL`).all(patientId) as any[];
+  if (!p || !rels.length) return;
+  for (const id of eventIds) {
+    const ev = db.prepare('SELECT * FROM care_events WHERE id = ?').get(id) as any;
+    if (!ev) continue;
+    for (const r of rels) {
+      const who = whoForRelative({ firstName: p.first_name, fatherName: p.father_name }, r.relation, tUz);
+      const text = alertText({ kind: ev.kind, data: JSON.parse(ev.data) }, who, tUz);
+      sendMessage(r.chat, `🔔 <b>BIGUS · Yaqinlar nazorati</b>\n${esc(text)}`);
+    }
+  }
+}
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function syncAndNotify(patientId: string) {
+  try { sendToTelegram(patientId, syncCareEvents(patientId)); }
+  catch (e) { console.error('[care] alerts:', e); }
+}
+
+// The relative's alerts for one patient (last 7 days). "Unread" = newer than what this relative
+// has already seen and than the moment they connected.
+function alertsFor(link: any, slotsNow: ReturnType<typeof todaySlots>): CareAlert[] {
+  const read = (db.prepare('SELECT seen_until FROM care_reads WHERE caregiver_id = ? AND patient_id = ?').get(link.caregiver_id, link.patient_id) as any)?.seen_until ?? 0;
+  const seen = Math.max(read, link.created_at);
+  const today = localDay(new Date());
+  const rows = db.prepare('SELECT * FROM care_events WHERE patient_id = ? AND created_at > ? ORDER BY created_at DESC, id DESC LIMIT 30')
+    .all(link.patient_id, now() - 7 * 86400_000) as any[];
+  return rows.map(r => {
+    const data = JSON.parse(r.data || '{}');
+    const resolved = r.kind === 'missed' && data.day === today
+      ? slotsNow.some(sl => sl.medId === data.medId && sl.time === data.time && sl.state === 'taken') : undefined;
+    return { id: r.id, kind: r.kind, createdAt: r.created_at, unread: r.created_at > seen, resolved, data: { med: data.med, dosage: data.dosage, time: data.time, taken: data.taken, total: data.total, missed: data.missed, days: data.days } };
+  });
+}
+
 // What the caregiver's home screen shows for one patient.
 export function careSummary(p: any, link: any, at = new Date()) {
+  syncAndNotify(p.id);
   const meds = patientMeds(p.id);
   const started = meds.filter(m => m.status !== 'stopped' && dayIndexFor(m, at) >= 0);
   const today = new Date(at); today.setHours(0, 0, 0, 0);
@@ -56,6 +135,7 @@ export function careSummary(p: any, link: any, at = new Date()) {
     today: summarise(todaySlots(meds, at)),
     week: computeAdherenceInRange(started, weekFrom, today, at).rate,
     streak: computeStreak(meds.filter(m => m.status !== 'stopped'), at),
+    unread: alertsFor(link, []).filter(a => a.unread).length,
   };
 }
 
@@ -163,7 +243,21 @@ export function registerCareRoutes(app: express.Express) {
   app.get('/api/care/me', requireCaregiver, wrap((req) => ({
     caregiver: caregiverToApi(req.caregiver),
     patients: patientsOf(req.caregiver.id),
+    features: { telegram: telegramConfigured && !!getBotUsername() },
   })));
+
+  app.post('/api/care/telegram-link', requireCaregiver, wrap((req) => {
+    if (!telegramConfigured || !getBotUsername()) throw bad('telegram-off');
+    return { url: `https://t.me/${getBotUsername()}?start=c_${caregiverLinkCode(req.caregiver.id)}` };
+  }));
+
+  // The relative opened the alerts: everything up to now is read (the red badge goes away).
+  app.post('/api/care/patients/:id/alerts/read', requireCaregiver, wrap((req) => {
+    const l = linkOr404(req.caregiver.id, req.params.id);
+    db.prepare(`INSERT INTO care_reads(caregiver_id, patient_id, seen_until) VALUES (?, ?, ?)
+      ON CONFLICT(caregiver_id, patient_id) DO UPDATE SET seen_until = excluded.seen_until`).run(req.caregiver.id, l.patient_id, now());
+    return { ok: true };
+  }));
 
   // Connecting with the patient's code. Guessing is limited three ways: per IP, per
   // caregiver account, and a server-wide cap on wrong codes.
@@ -203,6 +297,7 @@ export function registerCareRoutes(app: express.Express) {
       // working abroad sees the same "missed / due" and the same days as the patient.
       slots: todaySlots(meds),
       stats: careStats(meds),
+      alerts: alertsFor(l, todaySlots(meds)),
     };
   }));
 
@@ -226,6 +321,12 @@ export function registerCareRoutes(app: express.Express) {
     return { ok: true };
   }));
 }
+
+// Every minute: look for new alerts of every followed patient (and tell their relatives).
+setInterval(() => {
+  for (const r of db.prepare('SELECT DISTINCT patient_id FROM care_links').all() as any[]) syncAndNotify(r.patient_id);
+  db.prepare('DELETE FROM care_events WHERE created_at < ?').run(now() - 30 * 86400_000);
+}, 60_000).unref();
 
 // Expired codes are useless; keep the table small.
 setInterval(() => db.prepare('DELETE FROM care_invites WHERE expires_at < ?').run(now()), 3600_000).unref();

@@ -4,12 +4,12 @@
  * late (from Insights' analysis), the medicine supply (RefillCard) and the 14-day report (DoctorReport).
  * Refreshes every 10 seconds. Never shows the patient's messages to the doctor or AI chats.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BarChart, Bar, XAxis, ResponsiveContainer, Cell, Tooltip } from 'recharts';
 import { ArrowLeft, Flame, Clock, FileText, ShieldCheck, UserMinus, CalendarDays, Activity } from 'lucide-react';
 import { api, poll, ApiError } from '../../lib/api';
-import { summarise, zonedNow, fmtTimeTz, dayKeyTz, type DoseSlot } from '../../lib/care';
+import { summarise, zonedNow, fmtTimeTz, dayKeyTz, alertText, whoForRelative, type DoseSlot, type CareAlert } from '../../lib/care';
 import { cn, longDate } from '../../lib/utils';
 import RefillCard from '../RefillCard';
 import DoctorReport from '../DoctorReport';
@@ -20,7 +20,8 @@ type Stats = {
   daily: { label: string; rate: number | null; shown: number; taken: number; expected: number }[];
   punct: { total: number; avgDelay: number; worstTime: string; worstDelay: number };
 };
-type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[]; stats: Stats };
+type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[]; stats: Stats; alerts: CareAlert[] };
+const ALERT_ICON: Record<string, string> = { missed: '⏰', daily: '📊', refill: '💊' };
 
 const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
   taken: { emoji: '✅', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
@@ -49,6 +50,18 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
     catch (e) { if (e instanceof ApiError && e.status === 404) { setGone(true); onGone(); } }
   }, [id, onGone]);
   useEffect(() => { setD(null); load(); return poll(load, 10_000); }, [load]);
+
+  // Alerts on screen count as read (the red badge on the list goes away). The "Yangi" marks stay
+  // until the next refresh so the relative can see what was new.
+  const readUpTo = useRef(0);
+  useEffect(() => {
+    const newest = Math.max(0, ...(d?.alerts || []).filter(a => a.unread).map(a => a.id));
+    if (!d || newest <= readUpTo.current) return;
+    readUpTo.current = newest;
+    const t = setTimeout(() => api(`/api/care/patients/${encodeURIComponent(d.patient.id)}/alerts/read`, { body: {} }).catch(() => {}), 1500);
+    return () => clearTimeout(t);
+  }, [d]);
+  const [allAlerts, setAllAlerts] = useState(false);
 
   // All times are the PATIENT's (Asia/Tashkent), whatever time zone this phone is in.
   const time = (ms: number) => fmtTimeTz(ms);
@@ -112,6 +125,37 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
           <span className="px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10">{tt('careLastSeen').replace('{t}', lastSeen)}</span>
         </div>
       </section>
+
+      {/* ---- alerts ---- */}
+      {d.alerts.length > 0 && (() => {
+        const who = whoForRelative({ firstName: p.firstName, fatherName: p.fatherName }, p.relation, tt);
+        const shown = allAlerts ? d.alerts : d.alerts.slice(0, 4);
+        return (
+          <section className="glass-panel rounded-[28px] p-5 border-white/60 dark:border-white/10" data-testid="care-alerts">
+            <h2 className="text-[18px] font-black mb-3 flex items-center gap-2">{tt('careAlertsTitle')}
+              {d.alerts.some(a => a.unread) && <span className="px-2 py-0.5 rounded-full bg-red-500 text-white text-[11px] font-black">{d.alerts.filter(a => a.unread).length}</span>}
+            </h2>
+            <ul className="space-y-2">
+              {shown.map(a => (
+                <li key={a.id} data-kind={a.kind} data-unread={a.unread ? '1' : '0'}
+                  className={cn('flex gap-3 p-3 rounded-2xl border', a.unread ? 'bg-red-500/5 border-red-500/30' : 'bg-white/60 dark:bg-white/5 border-black/5 dark:border-white/10',
+                    a.kind === 'daily' && a.data.missed === 0 && 'bg-emerald-500/5 border-emerald-500/20')}>
+                  <span className="text-[22px] leading-none mt-0.5" aria-hidden>{ALERT_ICON[a.kind]}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-bold leading-snug">{alertText(a, who, tt)}
+                      {a.resolved && <span className="ml-1 text-emerald-600 dark:text-emerald-400 font-black">· {tt('careAlertResolved')}</span>}</p>
+                    <p className="mt-0.5 text-[11px] font-bold text-zinc-500">
+                      {dayKeyTz(a.createdAt) === d.stats.today ? time(a.createdAt) : `${longDate(zonedNow(undefined, new Date(a.createdAt)), language)} ${time(a.createdAt)}`}
+                      {a.unread && <span className="ml-2 px-1.5 py-0.5 rounded bg-red-500 text-white">{tt('careAlertNew')}</span>}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {d.alerts.length > 4 && <button onClick={() => setAllAlerts(!allAlerts)} className="mt-2 text-[13px] font-bold text-violet-700 dark:text-violet-300">{allAlerts ? '−' : `+${d.alerts.length - 4}`}</button>}
+          </section>
+        );
+      })()}
 
       {/* ---- today ---- */}
       <section className="glass-panel rounded-[28px] p-5 border-white/60 dark:border-white/10">

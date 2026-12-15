@@ -130,3 +130,42 @@ export function fmtTimeTz(ms: number, tz: string = PATIENT_TZ): string {
 export function dayKeyTz(ms: number, tz: string = PATIENT_TZ): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
 }
+
+// ---- alerts for relatives (Yaqinlar nazorati) ----
+export type AlertKind = 'missed' | 'daily' | 'refill';
+export interface CareAlert {
+  id: number; kind: AlertKind; createdAt: number; unread: boolean; resolved?: boolean;
+  data: { med?: string; dosage?: string; time?: string; taken?: number; total?: number; missed?: number; days?: number };
+}
+
+// Uzbek patronymics tell mother from father: "...ovna / ...evna / ... qizi" vs "...ovich / ... o'g'li".
+export function genderFromPatronymic(fatherName: string): 'f' | 'm' | null {
+  const s = String(fatherName || '').trim().toLowerCase().replace(/[‘’ʻʼ`]/g, "'");
+  if (/(ovna|evna|qizi|кизи|қизи|овна|евна)$/.test(s)) return 'f';
+  if (/(ovich|evich|o'g'li|ўғли|угли|ugli|ович|евич)$/.test(s)) return 'm';
+  return null;
+}
+
+// How the alert names the patient for this relative: "Onangiz", "Otangiz", "Turmush o'rtog'ingiz" — or the first name.
+export function whoForRelative(p: { firstName: string; fatherName: string }, relation: string, t: (k: string) => string): string {
+  if (relation === 'spouse') return t('careWho_spouse');
+  if (relation === 'daughter' || relation === 'son') {
+    const g = genderFromPatronymic(p.fatherName);
+    if (g) return t(g === 'f' ? 'careWho_mother' : 'careWho_father');
+  }
+  return p.firstName;
+}
+
+// The warm, short text of an alert (same wording in the app and in Telegram).
+export function alertText(a: Pick<CareAlert, 'kind' | 'data'>, who: string, t: (k: string) => string): string {
+  const fill = (k: string) => t(k)
+    .replace('{who}', who).replace('{med}', a.data.med || '').replace('{time}', a.data.time || '')
+    .replace('{taken}', String(a.data.taken ?? 0)).replace('{total}', String(a.data.total ?? 0))
+    .replace('{missed}', String(a.data.missed ?? 0)).replace('{days}', String(a.data.days ?? 0));
+  if (a.kind === 'daily') return fill((a.data.missed ?? 0) > 0 ? 'careAlert_dailyMiss' : 'careAlert_dailyOk');
+  if (a.kind === 'refill') return fill('careAlert_refill');
+  return fill('careAlert_missed');
+}
+
+export const DAILY_SUMMARY_AT = '21:00';   // Tashkent time
+export const REFILL_WARN_DAYS = 3;

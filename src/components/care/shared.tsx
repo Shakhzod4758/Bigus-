@@ -9,7 +9,7 @@ import { useLanguage } from '../../contexts/LanguageContext';
 export type CareSummary = {
   id: string; firstName: string; lastName: string; fatherName: string; relation: string; linkedAt: number; lastSeenAt: number | null;
   today: { status: CareStatus; taken: number; total: number; missed: number; due: number; next: string | null };
-  week: number | null; streak: number;
+  week: number | null; streak: number; unread: number;
 };
 
 // Translation for keys built at run time ("careSt_" + status ...).

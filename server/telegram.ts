@@ -59,6 +59,7 @@ export function notifyPatient(patientId: string, text: string) {
 
 // ---------- incoming updates (/start <code>) ----------
 let offset = 0;
+let lastConflictLog = 0;
 async function pollUpdates() {
   try {
     const updates = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] });
@@ -91,7 +92,15 @@ async function pollUpdates() {
       }
     }
   } catch (e) {
-    console.error(String(e));
+    const msg = String(e);
+    // 409: another copy of the server (or a webhook) already reads this bot's messages,
+    // so "/start" links would not arrive here. Say it plainly, once a minute at most.
+    if (/409|Conflict/i.test(msg)) {
+      if (now() - lastConflictLog > 60_000) {
+        console.error("[telegram] 409: bu botni boshqa server nusxasi ham o'qiyapti (yoki webhook o'rnatilgan). Faqat bitta server shu token bilan ishlasin.");
+        lastConflictLog = now();
+      }
+    } else console.error(msg);
     await new Promise(r => setTimeout(r, 5000));
   }
   setImmediate(pollUpdates);
@@ -137,6 +146,8 @@ export async function startTelegram() {
     const me = await api('getMe');
     botUsername = me.username;
     console.log(`[telegram] bot @${botUsername} connected`);
+    const hook = await api('getWebhookInfo').catch(() => null);
+    if (hook?.url) console.error("[telegram] Botda webhook o'rnatilgan, shuning uchun /start xabarlari serverga kelmaydi. Tekshirish: npx tsx server/telegram-check.ts");
   } catch (e) {
     console.error('[telegram] could not connect:', String(e));
     return;
@@ -145,3 +156,6 @@ export async function startTelegram() {
   setInterval(checkReminders, 30_000);
   checkReminders();
 }
+
+// for server/telegram-check.ts
+export { api as telegramApi };

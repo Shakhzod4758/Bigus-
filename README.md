@@ -116,4 +116,18 @@ Ishlab chiqish rejimi: `npm run server` (API, 4000) va `npm run dev` (sayt, 3000
 
 - Kamera tasviri faqat qurilmada qayta ishlanadi, serverga **rasm ham, video ham yuborilmaydi**.
 - AI kaliti va Telegram tokeni faqat serverda turadi, brauzerga berilmaydi.
+
+### Telegram botni sinash (Yaqinlar nazorati)
+
+Token faqat `server/.env` da (`TELEGRAM_BOT_TOKEN=`). Bu fayl `.gitignore` da, git'ga tushmaydi.
+Bitta token bilan faqat bitta server ishlasin, aks holda bot `/start` xabarlarini yo'qotadi (409).
+
+```
+npx tsx server/telegram-check.ts                    # bot ishlayaptimi, webhook, kim ulangan
+npx tsx server/telegram-check.ts --send 901234567   # shu nazoratchiga 4 ta SINOV xabari
+```
+
+Haqiqiy oqim: nazoratchi ilovasida «Telegramni ulash» → botda Start; bemor dozasi 60 daqiqadan
+oshsa ogohlantirish (bir daqiqa ichida); kunlik xulosa 21:00 da (sinov uchun `CARE_DAILY_SUMMARY_AT`);
+«Eslatish» bemorning Telegram'iga boradi (bemor o'z Telegram'ini ulagan bo'lsa).
 - Bemorlar bazasi repozitoriyda yo'q (`server/data/` `.gitignore` ichida).

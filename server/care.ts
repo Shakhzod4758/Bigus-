@@ -52,6 +52,9 @@ function linkOr404(caregiverId: string, patientId: string) {
 // sync): every minute for every followed patient, and again whenever a relative opens the page,
 // so a missed dose shows up at once. Each event is stored once (UNIQUE patient/kind/key).
 const tUz = (k: string) => (translations as any)[k]?.uz ?? k;
+// server/.env CARE_DAILY_SUMMARY_AT=15:00 moves the summary for a rehearsal (default 21:00).
+// It is sent once per day, so after a test at 15:00 the real 21:00 one won't come that day.
+const SUMMARY_AT = /^([01]\d|2[0-3]):[0-5]\d$/.test(process.env.CARE_DAILY_SUMMARY_AT || '') ? process.env.CARE_DAILY_SUMMARY_AT! : DAILY_SUMMARY_AT;
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 export function syncCareEvents(patientId: string, at = new Date()): number[] {
@@ -69,7 +72,7 @@ export function syncCareEvents(patientId: string, at = new Date()): number[] {
   // 2) the day's summary at 21:00
   //    Only doses whose time has passed are counted; a later dose (22:00) is named as "next",
   //    never as missed. Nothing scheduled today -> no summary.
-  if (hhmm(at) >= DAILY_SUMMARY_AT && slots.some(s => s.state !== 'skipped')) {
+  if (hhmm(at) >= SUMMARY_AT && slots.some(s => s.state !== 'skipped')) {
     const sum = dailySummary(slots);
     add('daily', day, { taken: sum.taken, total: sum.total, missed: sum.missed, next: sum.next, day });
   }
@@ -95,14 +98,21 @@ function sendToTelegram(patientId: string, eventIds: number[]) {
   for (const id of eventIds) {
     const ev = db.prepare('SELECT * FROM care_events WHERE id = ?').get(id) as any;
     if (!ev) continue;
-    for (const r of rels) {
-      const who = whoForRelative({ firstName: p.first_name, fatherName: p.father_name }, r.relation, tUz);
-      const text = alertText({ kind: ev.kind, data: JSON.parse(ev.data) }, who, tUz);
-      sendMessage(r.chat, `🔔 <b>BIGUS · Yaqinlar nazorati</b>\n${esc(text)}`);
-    }
+    for (const r of rels) sendMessage(r.chat, careTelegramText(p, r.relation, ev.kind, JSON.parse(ev.data)));
   }
 }
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// The exact Telegram texts (also used by server/telegram-check.ts for a test message).
+// To the relative: a missed dose, the 21:00 summary, medicine running out.
+export function careTelegramText(p: { first_name: string; father_name?: string | null }, relation: string, kind: string, data: any) {
+  const who = whoForRelative({ firstName: p.first_name, fatherName: p.father_name || '' }, relation, tUz);
+  return `🔔 <b>BIGUS · Yaqinlar nazorati</b>\n${esc(alertText({ kind, data } as any, who, tUz))}`;
+}
+// To the patient: "Eslatish" from a relative.
+export function nudgeTelegramText(relation: string, caregiverName: string, medName: string, time?: string | null) {
+  return `🔔 <b>${esc(tUz('careRelYour_' + relation))} ${esc(caregiverName)} eslatyapti</b>: ${esc(medName)} ichish vaqti${time ? ` (${time})` : ''}`;
+}
 
 export function syncAndNotify(patientId: string) {
   try { sendToTelegram(patientId, syncCareEvents(patientId)); }
@@ -357,8 +367,7 @@ export function registerCareRoutes(app: express.Express) {
       .run(id, l.patient_id, req.caregiver.id, med.id, med.customName, slot?.time || '', now());
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
     audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${tUz('careRel_' + l.relation)})`, { patientId: l.patient_id, caregiverId: req.caregiver.id });
-    const rel = tUz('careRelYour_' + l.relation);
-    notifyPatient(l.patient_id, `🔔 <b>${esc(rel)} ${esc(req.caregiver.name)} eslatyapti</b>: ${esc(med.customName)} ichish vaqti${slot?.time ? ` (${slot.time})` : ''}`);
+    notifyPatient(l.patient_id, nudgeTelegramText(l.relation, req.caregiver.name, med.customName, slot?.time));
     return { ok: true };
   }));
 

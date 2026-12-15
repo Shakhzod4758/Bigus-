@@ -12,7 +12,7 @@ process.env.BIGUS_DATA_DIR = dir;
 process.env.TZ = 'Asia/Tashkent';
 process.env.TELEGRAM_BOT_TOKEN = '';
 
-let db: any, careAdminData: (id: string) => any, audit: (...a: any[]) => void;
+let db: any, careAdminData: (id: string) => any, audit: (...a: any[]) => void, careTelegramText: any, nudgeTelegramText: any;
 
 function addPatient(id: string, first: string) {
   db.prepare(`INSERT INTO patients(id, last_name, first_name, father_name, birth_date, identity_hash, created_at)
@@ -28,7 +28,7 @@ function link(id: string, patientId: string, caregiverId: string, relation: stri
 
 before(async () => {
   ({ db } = await import('../server/db.ts'));
-  ({ careAdminData } = await import('../server/care.ts'));
+  ({ careAdminData, careTelegramText, nudgeTelegramText } = await import('../server/care.ts'));
   ({ audit } = await import('../server/auth.ts'));
 });
 after(() => { try { db.close(); } catch { /* */ } fs.rmSync(dir, { recursive: true, force: true }); });
@@ -77,4 +77,14 @@ test('revoking a link removes the caregiver from the block at once', () => {
 
 test('unknown patient is a 404', () => {
   assert.throws(() => careAdminData('nope'), (e: any) => e.status === 404 || /not-found/.test(String(e.message ?? e.code)));
+});
+
+test('Telegram texts: relation word, 21:00 summary with the next dose, names are escaped', () => {
+  const mom = { first_name: 'Saodat', father_name: 'Botirovna' };
+  assert.equal(careTelegramText(mom, 'daughter', 'daily', { taken: 2, total: 2, missed: 0, next: '22:00' }),
+    '🔔 <b>BIGUS · Yaqinlar nazorati</b>\nOnangiz bugungi 2 dozaning 2 tasini ichdi ✅ · keyingisi 22:00 da');
+  assert.match(careTelegramText(mom, 'spouse', 'missed', { med: 'Amlodipin', time: '08:00' }), /Turmush o'rtog'ingiz 08:00 dagi Amlodipin/);
+  assert.match(careTelegramText(mom, 'other', 'missed', { med: 'A<b>', time: '08:00' }), /Saodat 08:00 dagi A&lt;b&gt;/);
+  assert.equal(nudgeTelegramText('son', 'Jasur <x>', 'Amlodipin', '20:00'),
+    "🔔 <b>O'g'lingiz Jasur &lt;x&gt; eslatyapti</b>: Amlodipin ichish vaqti (20:00)");
 });

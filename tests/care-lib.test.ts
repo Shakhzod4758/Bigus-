@@ -1,0 +1,83 @@
+// Pure logic: today's dose slots / traffic light (src/lib/care.ts) and the adherence math it relies on.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { todaySlots, summarise, normPhone, fmtPhone } from '../src/lib/care.ts';
+import { computeAdherence, expectedOnDay, computeStreak, pillsPerDay, skippedAtStart } from '../src/lib/adherence.ts';
+import { todayStr } from './helpers.ts';
+
+const at = (h: number, m = 0, base = new Date()) => { const d = new Date(base); d.setHours(h, m, 0, 0); return d; };
+const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+
+// A 3-times-a-day course that started 2 days ago (prescribed the day before, so no "skipped" doses).
+function course(takenToday: { at: Date; method: string }[], extra: any = {}) {
+  const start = daysAgo(2);
+  const pills = [3, 3, takenToday.length];
+  return {
+    id: 'm1', customName: 'Metformin', dosage: '500 mg', status: 'active', frequencyKey: 'thriceDaily',
+    durationDays: 10, startDate: todayStr(start), scheduledTimes: ['08:00', '14:00', '20:00'],
+    createdAt: daysAgo(3).getTime(), pillsTaken: pills,
+    history: takenToday.map(t => ({ dayIndex: 2, timestamp: t.at.getTime(), action: 'taken', method: t.method })),
+    ...extra,
+  };
+}
+
+test('slots: taken / missed (over 60 min) / upcoming, with how each was confirmed', () => {
+  const med = course([{ at: at(8, 5), method: 'camera' }]);
+  const slots = todaySlots([med], at(15, 30));
+  assert.deepEqual(slots.map(s => [s.time, s.state, s.method]), [
+    ['08:00', 'taken', 'camera'], ['14:00', 'missed', null], ['20:00', 'upcoming', null]]);
+  const s = summarise(slots);
+  assert.equal(s.status, 'missed');
+  assert.deepEqual([s.taken, s.total, s.missed, s.next], [1, 3, 1, '20:00']);
+});
+
+test('a dose inside the 60-minute grace period is "due" (yellow), not missed', () => {
+  const med = course([{ at: at(8, 5), method: 'manual' }]);
+  const s = summarise(todaySlots([med], at(14, 59)));
+  assert.equal(s.status, 'due');
+  assert.equal(summarise(todaySlots([med], at(15, 0))).status, 'missed');
+});
+
+test('green when everything due so far is taken; a late dose fills its slot', () => {
+  const med = course([{ at: at(8, 0), method: 'camera' }, { at: at(16, 10), method: 'caregiver' }]);
+  const slots = todaySlots([med], at(16, 30));
+  assert.deepEqual(slots.map(s => s.state), ['taken', 'taken', 'upcoming']);
+  assert.equal(slots[1].method, 'caregiver');
+  assert.equal(summarise(slots).status, 'ok');
+});
+
+test('doses before the doctor prescribed the course on day 1 are skipped, not missed', () => {
+  const created = at(10, 0);
+  const med = { ...course([]), startDate: todayStr(), createdAt: created.getTime(), pillsTaken: [0] };
+  assert.equal(skippedAtStart(med, 0), 1);
+  const slots = todaySlots([med], at(12, 0));
+  assert.deepEqual(slots.map(s => s.state), ['skipped', 'upcoming', 'upcoming']);
+  const s = summarise(slots);
+  assert.equal(s.total, 2);
+  assert.equal(s.status, 'ok');
+});
+
+test('stopped, finished and future courses give no slots (grey)', () => {
+  const stopped = course([], { status: 'stopped' });
+  const finished = course([], { startDate: todayStr(daysAgo(20)) });
+  const future = course([], { startDate: todayStr(daysAgo(-3)) });
+  assert.equal(todaySlots([stopped, finished, future], at(12)).length, 0);
+  assert.equal(summarise([]).status, 'none');
+});
+
+test('adherence: today counts only doses already due', () => {
+  const med = course([{ at: at(8, 5), method: 'camera' }]);
+  assert.equal(pillsPerDay(med), 3);
+  assert.equal(expectedOnDay(med, 2, at(9)), 1);
+  assert.equal(expectedOnDay(med, 2, at(21)), 3);
+  assert.deepEqual(computeAdherence([med], at(9)), { expected: 7, taken: 7, rate: 100 });
+  assert.deepEqual(computeAdherence([med], at(21)), { expected: 9, taken: 7, rate: 78 });
+  assert.equal(computeStreak([med], at(21)), 2); // today unfinished does not break the streak
+});
+
+test('phone numbers: stored as digits, shown nicely', () => {
+  assert.equal(normPhone('90 123 45 67'), '998901234567');
+  assert.equal(normPhone('+998 (90) 123-45-67'), '998901234567');
+  assert.equal(normPhone('12'), null);
+  assert.equal(fmtPhone('998901234567'), '+998 90 123 45 67');
+});

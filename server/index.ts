@@ -15,6 +15,8 @@ import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceIn
 import { SHOP_ITEMS, REWARD_LIMITS } from '../src/lib/shop.ts';
 import { normText as norm } from '../src/lib/search.ts';
 import { DEMO_ADMIN, DEMO_DOCTOR, DEMO_PATIENT, DEMO_COPY_HOURS } from './demo-config.ts';
+import { HttpError, bad, wrap, str, limit } from './http.ts';
+import { registerCareRoutes } from './care.ts';
 
 // Public demo site (server/demo.ts sets this): one-click sign-in for judges, and
 // actions that would spoil the demo for the next visitor are switched off.
@@ -30,22 +32,8 @@ app.use((_req, res, next) => {
   next();
 });
 
-// ---------- small helpers ----------
-class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
-const bad = (code: string) => new HttpError(400, code);
-const wrap = (fn: (req: express.Request, res: express.Response) => any) =>
-  (req: express.Request, res: express.Response) => {
-    Promise.resolve().then(() => fn(req, res)).then(
-      (data) => { if (!res.headersSent) res.json(data ?? { ok: true }); },
-      (e) => {
-        if (e instanceof HttpError) return res.status(e.status).json({ error: e.code });
-        console.error(e);
-        res.status(500).json({ error: 'server-error' });
-      });
-  };
-
+// ---------- small helpers (HttpError, wrap, str, limit: server/http.ts) ----------
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); // Telegram HTML
-const str = (v: any, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v).getTime());
 const isTime = (v: any) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const FREQS = ['onceDaily', 'twiceDaily', 'thriceDaily', 'fourDaily'];
@@ -95,17 +83,6 @@ function rewardsToday(patientId: string) {
   const get = (k: string) => rows.find(r => r.kind === k) || { amount: 0, count: 0 };
   return { games: get('game').amount, walkGifts: get('walk-gift').count, walkDone: get('walk-complete').count > 0 };
 }
-
-// ---- simple per-IP rate limits (stop scripts from creating thousands of accounts or AI calls) ----
-const hits = new Map<string, number[]>();
-function limit(req: express.Request, bucket: string, max: number, windowMs: number) {
-  const key = bucket + ':' + (req.ip || '?'), t = now();
-  const list = (hits.get(key) || []).filter(x => t - x < windowMs);
-  if (list.length >= max) throw new HttpError(429, 'too-many');
-  list.push(t);
-  hits.set(key, list);
-}
-setInterval(() => { const t = now(); for (const [k, v] of hits) if (!v.some(x => t - x < 3600_000)) hits.delete(k); }, 600_000);
 
 const staffToApi = (s: any) => ({ id: s.id, email: s.email, name: s.name, role: s.role, createdAt: s.created_at });
 const getPatient = (id: string) => db.prepare('SELECT * FROM patients WHERE id = ?').get(id) as any;
@@ -914,6 +891,9 @@ A.get('/system', wrap(() => ({
   yandexKey: !!yandexKey(),
   dbSizeKb: Math.round(fs.statSync(DB_PATH).size / 1024),
 })));
+
+// "Yaqinlar nazorati": relatives following a patient (server/care.ts)
+registerCareRoutes(app);
 
 app.use('/api/admin', A);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'not-found' }));

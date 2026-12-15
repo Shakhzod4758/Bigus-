@@ -3,7 +3,8 @@
  * "Qizingiz Dilnoza eslatyapti: Amlodipin ichish vaqti". Being on screen (app visible) marks it
  * seen, so the relative's page turns "Yuborildi" into "Ko'rildi ✓".
  * Polls every 2 seconds while the app is open, visible and a relative is connected (so the nudge
- * shows in under 3 seconds — fast enough in front of the jury), every 30 seconds otherwise.
+ * shows in under 3 seconds — fast enough in front of the jury), every 15 seconds otherwise — and at once on the fast rhythm when the
+ * patient hands out a code (FamilyModal fires CARE_CHANGED).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -12,7 +13,11 @@ import { api, poll } from '../../lib/api';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 export const NUDGE_POLL_FAST_MS = 2_000;  // a relative is connected
-export const NUDGE_POLL_SLOW_MS = 30_000; // nobody follows this patient (yet)
+export const NUDGE_POLL_SLOW_MS = 15_000; // nobody follows this patient (yet)
+// FamilyModal fires this when the patient hands out a code or the list of relatives changes.
+// Without it an app opened BEFORE the relative connected stayed on the slow rhythm, and the first
+// nudge took up to 30 s to appear (measured: never within 15 s).
+export const CARE_CHANGED = 'bigus:care-changed';
 
 type Nudge = { id: string; medName: string; time: string; createdAt: number; fromName: string; relation: string };
 
@@ -39,6 +44,11 @@ export default function NudgeBanner({ onTake }: { onTake?: () => void }) {
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => poll(load, watched ? NUDGE_POLL_FAST_MS : NUDGE_POLL_SLOW_MS), [load, watched]);
+  useEffect(() => {
+    const onCare = () => { setWatched(true); load(); };   // someone may connect any moment: go fast now
+    window.addEventListener(CARE_CHANGED, onCare);
+    return () => window.removeEventListener(CARE_CHANGED, onCare);
+  }, [load]);
 
   const current = queue[0];
   // On screen and the app is visible -> the relative sees "Ko'rildi ✓".

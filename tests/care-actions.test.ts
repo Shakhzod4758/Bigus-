@@ -140,6 +140,11 @@ test('"Eslatish": the patient gets it, seeing it flips "Yuborildi" to "Ko\'rildi
   const otherInbox = await call('GET', '/api/me/nudges', other.token);
   assert.equal(otherInbox.body.nudges.length, 0, 'another patient does not get it');
   assert.equal(otherInbox.body.watched, false, 'nobody follows them -> slow polling');
+  // a code handed out = someone may connect any moment -> fast checks already
+  assert.equal((await call('POST', '/api/me/caregivers/invite', other.token, {})).status, 200);
+  assert.equal((await call('GET', '/api/me/nudges', other.token)).body.watched, true, 'live code -> fast polling');
+  assert.equal((await call('DELETE', '/api/me/caregivers/invite', other.token)).status, 200);
+  assert.equal((await call('GET', '/api/me/nudges', other.token)).body.watched, false, 'code cancelled -> slow again');
 
   let det = await call('GET', `/api/care/patients/${patient.id}`, care);
   assert.equal(det.body.nudges.at(-1).seenAt, null, '"Yuborildi"');

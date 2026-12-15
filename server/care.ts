@@ -215,7 +215,10 @@ export function registerCareRoutes(app: express.Express) {
   // 2 seconds while it is open AND a relative is connected (`watched`), every 30 s otherwise —
   // so a nudge reaches the patient's screen in under 3 seconds. Two indexed lookups, very cheap.
   app.get('/api/me/nudges', requirePatient, wrap((req) => ({
-    watched: !!db.prepare('SELECT 1 FROM care_links WHERE patient_id = ? LIMIT 1').get(req.patient.id),
+    // "watched": a relative is connected OR a code is out (someone may connect any moment) — the
+    // app then checks every 2 s, so even the first nudge after connecting shows in under 3 s.
+    watched: !!db.prepare('SELECT 1 FROM care_links WHERE patient_id = ? LIMIT 1').get(req.patient.id)
+      || !!db.prepare('SELECT 1 FROM care_invites WHERE patient_id = ? AND expires_at > ? LIMIT 1').get(req.patient.id, now()),
     nudges: db.prepare(`SELECT n.id, n.med_name AS medName, n.time, n.created_at AS createdAt, c.name AS fromName, l.relation
       FROM care_nudges n JOIN caregivers c ON c.id = n.caregiver_id
       JOIN care_links l ON l.caregiver_id = n.caregiver_id AND l.patient_id = n.patient_id

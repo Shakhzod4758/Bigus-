@@ -14,6 +14,9 @@ import { useLanguage } from '../../contexts/LanguageContext';
 
 type Row = { linkId: string; name: string; phone: string; relation: string; createdAt: number };
 
+// tells NudgeBanner to check for relatives' reminders on the fast rhythm (NudgeBanner.CARE_CHANGED)
+const careChanged = () => window.dispatchEvent(new Event('bigus:care-changed'));
+
 export const careLinkUrl = (code: string) => `${window.location.origin}${window.location.pathname}#/care?code=${code}`;
 
 export default function FamilyModal({ onClose }: { onClose: () => void }) {
@@ -28,7 +31,7 @@ export default function FamilyModal({ onClose }: { onClose: () => void }) {
   const load = useCallback(async () => {
     try {
       const r = await api<{ caregivers: Row[]; inviteExpiresAt: number | null }>('/api/me/caregivers');
-      setRows(r.caregivers);
+      setRows(prev => { if (prev && prev.length !== r.caregivers.length) careChanged(); return r.caregivers; });
       // The code on screen was used (codes are one-time): close it so the new relative is in view.
       if (!r.inviteExpiresAt) setInvite(null);
     }
@@ -48,6 +51,7 @@ export default function FamilyModal({ onClose }: { onClose: () => void }) {
       const r = await api<{ code: string; expiresAt: number }>('/api/me/caregivers/invite', { body: {} });
       const qr = await QRCode.toDataURL(careLinkUrl(r.code), { margin: 1, width: 360, color: { dark: '#0f172a', light: '#ffffff' } });
       setInvite({ ...r, qr });
+      careChanged();
     } catch (e: any) {
       setError(e?.code === 'too-many-caregivers' || e?.code === 'too-many' ? tt('careErr_too-many') : t('errorOccurred'));
     } finally { setBusy(false); }

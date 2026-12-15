@@ -212,6 +212,19 @@ CREATE TABLE IF NOT EXISTS care_reads (
   PRIMARY KEY (caregiver_id, patient_id)
 );
 
+-- "Eslatish": a relative nudges the patient about a dose; seen_at is set when it is on the patient's screen.
+CREATE TABLE IF NOT EXISTS care_nudges (
+  id TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  caregiver_id TEXT NOT NULL REFERENCES caregivers(id) ON DELETE CASCADE,
+  med_id TEXT NOT NULL,
+  med_name TEXT NOT NULL,
+  time TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_care_nudges_patient ON care_nudges(patient_id, created_at);
+
 CREATE TABLE IF NOT EXISTS care_invites (
   code_hash TEXT PRIMARY KEY,
   patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,

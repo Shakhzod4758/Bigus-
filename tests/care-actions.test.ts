@@ -125,3 +125,36 @@ test('alerts: a dose missed by over an hour shows as unread at once, is read onc
   assert.equal(after[0].resolved, true);
   assert.equal(after[0].unread, false);
 });
+
+// ---------------------------------------------------------------- "Eslatish"
+test('"Eslatish": the patient gets it, seeing it flips "Yuborildi" to "Ko\'rildi", limits, audit', async () => {
+  const med = await assign(patient.id, { name: 'Lizinopril', frequencyKey: 'onceDaily', scheduledTimes: ['23:59'] });
+  const r = await call('POST', `/api/care/patients/${patient.id}/nudge`, care, { medId: med });
+  assert.equal(r.status, 200, r.text);
+
+  const inbox = await call('GET', '/api/me/nudges', patient.token);
+  assert.equal(inbox.body.nudges.length, 1);
+  const n = inbox.body.nudges[0];
+  assert.deepEqual([n.fromName, n.relation, n.medName, n.time], ['Dilnoza', 'daughter', 'Lizinopril', '23:59']);
+  assert.equal((await call('GET', '/api/me/nudges', other.token)).body.nudges.length, 0, 'another patient does not get it');
+
+  let det = await call('GET', `/api/care/patients/${patient.id}`, care);
+  assert.equal(det.body.nudges.at(-1).seenAt, null, '"Yuborildi"');
+  assert.equal((await call('POST', `/api/me/nudges/${n.id}/seen`, other.token, {})).status, 404, 'not someone else\'s');
+  assert.equal((await call('POST', `/api/me/nudges/${n.id}/seen`, patient.token, {})).status, 200);
+  det = await call('GET', `/api/care/patients/${patient.id}`, care);
+  assert.ok(det.body.nudges.at(-1).seenAt > 0, '"Ko\'rildi ✓"');
+  assert.equal((await call('GET', '/api/me/nudges', patient.token)).body.nudges.length, 0);
+
+  // no spam: a short gap, and at most 3 a day
+  assert.equal((await call('POST', `/api/care/patients/${patient.id}/nudge`, care, { medId: med })).body.error, 'nudge-wait');
+  const back = () => srv.db().prepare('UPDATE care_nudges SET created_at = created_at - 600000').run();
+  back(); assert.equal((await call('POST', `/api/care/patients/${patient.id}/nudge`, care, { medId: med })).status, 200);
+  back(); assert.equal((await call('POST', `/api/care/patients/${patient.id}/nudge`, care, { medId: med })).status, 200);
+  back(); assert.equal((await call('POST', `/api/care/patients/${patient.id}/nudge`, care, { medId: med })).body.error, 'nudge-limit');
+
+  // only for linked patients
+  assert.equal((await call('POST', `/api/care/patients/${patient.id}/nudge`, stranger, { medId: med })).status, 404);
+  const log = (await call('GET', '/api/admin/audit', admin)).body;
+  assert.ok(log.some((e: any) => e.action === 'care-nudge' && /Lizinopril/.test(e.details)), 'audit entry');
+});

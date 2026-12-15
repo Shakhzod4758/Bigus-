@@ -86,6 +86,7 @@ import Pharmacies from './Pharmacies';
 import VideoLessons from './VideoLessons';
 import Shop from './Shop';
 import Landing from './Landing';
+import NudgeBanner from './care/NudgeBanner';
 // "Mening yaqinlarim" (Yaqinlar nazorati) — loaded only when opened (it brings the QR library).
 const FamilyModal = lazyWithReload(() => import('./care/FamilyModal'));
 
@@ -1380,6 +1381,8 @@ export default function Dashboard() {
         {isReportOpen && <DoctorMessageModal t={t} meds={meds} locale={locale} onClose={() => setIsReportOpen(false)} />}
         {isFamilyOpen && <Suspense fallback={null}><FamilyModal onClose={() => setIsFamilyOpen(false)} /></Suspense>}
       </AnimatePresence>
+      {/* "Eslatish" from a relative (Yaqinlar nazorati) */}
+      <NudgeBanner onTake={() => { setActiveTab('plan'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
 
       {/* Profile Modal */}
       <AnimatePresence>

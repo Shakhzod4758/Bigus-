@@ -169,3 +169,7 @@ export function alertText(a: Pick<CareAlert, 'kind' | 'data'>, who: string, t: (
 
 export const DAILY_SUMMARY_AT = '21:00';   // Tashkent time
 export const REFILL_WARN_DAYS = 3;
+
+// "Eslatish": at most this many nudges a day from one relative to one patient, and a short gap between them.
+export const NUDGES_PER_DAY = 3;
+export const NUDGE_GAP_MIN = 2;

@@ -21,9 +21,9 @@ import { db, newId, now, tx, medToApi } from './db.ts';
 import { hashSecret, verifySecret, createSession, requirePatient, requireCaregiver, MAX_ATTEMPTS, LOCK_MINUTES, audit } from './auth.ts';
 import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts';
 import { computeAdherenceInRange, computeStreak, dayIndexFor, pillsPerDay } from '../src/lib/adherence.ts';
-import { todaySlots, summarise, normPhone, RELATIONS, alertText, whoForRelative, DAILY_SUMMARY_AT, REFILL_WARN_DAYS, type CareAlert } from '../src/lib/care.ts';
+import { todaySlots, summarise, normPhone, RELATIONS, alertText, whoForRelative, DAILY_SUMMARY_AT, REFILL_WARN_DAYS, NUDGES_PER_DAY, NUDGE_GAP_MIN, type CareAlert } from '../src/lib/care.ts';
 import { translations } from '../src/lib/i18n.ts';
-import { sendMessage, telegramConfigured, getBotUsername, caregiverLinkCode } from './telegram.ts';
+import { sendMessage, telegramConfigured, getBotUsername, caregiverLinkCode, notifyPatient } from './telegram.ts';
 import { analyse } from '../src/lib/insights.ts';
 import { recordDose } from './doses.ts';
 
@@ -155,6 +155,7 @@ export function careStats(meds: any[], at = new Date()) {
     today: localDay(at),
   };
 }
+const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function patientsOf(caregiverId: string) {
@@ -204,6 +205,21 @@ export function registerCareRoutes(app: express.Express) {
     if (!l) throw new HttpError(404, 'not-found');
     db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
     audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${l.relation}) — bemor o'chirdi`);
+    return { ok: true };
+  }));
+
+  // Nudges from relatives not yet seen (last 12 hours). Polled often by the patient's app.
+  app.get('/api/me/nudges', requirePatient, wrap((req) => ({
+    nudges: db.prepare(`SELECT n.id, n.med_name AS medName, n.time, n.created_at AS createdAt, c.name AS fromName, l.relation
+      FROM care_nudges n JOIN caregivers c ON c.id = n.caregiver_id
+      JOIN care_links l ON l.caregiver_id = n.caregiver_id AND l.patient_id = n.patient_id
+      WHERE n.patient_id = ? AND n.seen_at IS NULL AND n.created_at > ? ORDER BY n.created_at`).all(req.patient.id, now() - 12 * 3600_000),
+  })));
+
+  // The nudge was on the patient's screen -> the relative sees "Ko'rildi ✓".
+  app.post('/api/me/nudges/:id/seen', requirePatient, wrap((req) => {
+    const r = db.prepare('UPDATE care_nudges SET seen_at = ? WHERE id = ? AND patient_id = ? AND seen_at IS NULL').run(now(), req.params.id, req.patient.id);
+    if (!r.changes && !db.prepare('SELECT 1 FROM care_nudges WHERE id = ? AND patient_id = ?').get(req.params.id, req.patient.id)) throw new HttpError(404, 'not-found');
     return { ok: true };
   }));
 
@@ -298,6 +314,8 @@ export function registerCareRoutes(app: express.Express) {
       slots: todaySlots(meds),
       stats: careStats(meds),
       alerts: alertsFor(l, todaySlots(meds)),
+      nudges: db.prepare(`SELECT id, med_id AS medId, med_name AS medName, time, created_at AS createdAt, seen_at AS seenAt FROM care_nudges
+        WHERE caregiver_id = ? AND patient_id = ? AND created_at >= ? ORDER BY created_at`).all(req.caregiver.id, p.id, startOfToday()),
     };
   }));
 
@@ -310,6 +328,28 @@ export function registerCareRoutes(app: express.Express) {
     const r = recordDose(l.patient_id, str(req.body.medId, 64), 'caregiver');
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
     audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${l.relation})`);
+    return { ok: true };
+  }));
+
+  // "Eslatish": the relative nudges the patient about a dose. A few a day at most (no spam);
+  // the patient sees it on screen ("Qizingiz Dilnoza eslatyapti..."), and in Telegram if linked.
+  app.post('/api/care/patients/:id/nudge', requireCaregiver, wrap((req) => {
+    const l = linkOr404(req.caregiver.id, req.params.id);
+    const med = patientMeds(l.patient_id).find(m => m.id === str(req.body.medId, 64));
+    if (!med) throw new HttpError(404, 'not-found');
+    if (med.status !== 'active') throw bad('course-stopped');
+    const today = db.prepare('SELECT created_at FROM care_nudges WHERE caregiver_id = ? AND patient_id = ? AND created_at >= ? ORDER BY created_at DESC')
+      .all(req.caregiver.id, l.patient_id, startOfToday()) as any[];
+    if (today.length >= NUDGES_PER_DAY) throw bad('nudge-limit');
+    if (today[0] && now() - today[0].created_at < NUDGE_GAP_MIN * 60_000) throw bad('nudge-wait');
+    const slot = todaySlots([med]).find(sl => sl.state !== 'taken' && sl.state !== 'skipped');
+    const id = newId();
+    db.prepare('INSERT INTO care_nudges(id, patient_id, caregiver_id, med_id, med_name, time, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, l.patient_id, req.caregiver.id, med.id, med.customName, slot?.time || '', now());
+    const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${l.relation})`);
+    const rel = tUz('careRelYour_' + l.relation);
+    notifyPatient(l.patient_id, `🔔 <b>${esc(rel)} ${esc(req.caregiver.name)} eslatyapti</b>: ${esc(med.customName)} ichish vaqti${slot?.time ? ` (${slot.time})` : ''}`);
     return { ok: true };
   }));
 

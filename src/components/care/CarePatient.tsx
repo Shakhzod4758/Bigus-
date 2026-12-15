@@ -20,7 +20,8 @@ type Stats = {
   daily: { label: string; rate: number | null; shown: number; taken: number; expected: number }[];
   punct: { total: number; avgDelay: number; worstTime: string; worstDelay: number };
 };
-type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[]; stats: Stats; alerts: CareAlert[] };
+type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[]; stats: Stats; alerts: CareAlert[];
+  nudges: { id: string; medId: string; medName: string; time: string; createdAt: number; seenAt: number | null }[] };
 const ALERT_ICON: Record<string, string> = { missed: '⏰', daily: '📊', refill: '💊' };
 
 const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
@@ -62,6 +63,9 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
     return () => clearTimeout(t);
   }, [d]);
   const [allAlerts, setAllAlerts] = useState(false);
+  // While a reminder waits to be seen, check more often so "Ko'rildi ✓" appears almost at once.
+  const waiting = !!d?.nudges.some(n => !n.seenAt);
+  useEffect(() => { if (!waiting) return; const t = setInterval(load, 3000); return () => clearInterval(t); }, [waiting, load]);
 
   // All times are the PATIENT's (Asia/Tashkent), whatever time zone this phone is in.
   const time = (ms: number) => fmtTimeTz(ms);
@@ -87,6 +91,16 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
     if (s.state === 'taken' || s.state === 'skipped' || seenMed.has(s.medId)) return;
     seenMed.add(s.medId); firstOpen.add(i);
   });
+
+  const nudge = async (s: DoseSlot) => {
+    setBusy(true);
+    try {
+      await api(`/api/care/patients/${encodeURIComponent(p.id)}/nudge`, { body: { medId: s.medId } });
+      await load();
+    } catch (e) { say(false, errText(e)); }
+    finally { setBusy(false); }
+  };
+  const lastNudge = (medId: string) => [...d.nudges].reverse().find(n => n.medId === medId);
 
   const give = async () => {
     if (!confirmGive) return;
@@ -178,12 +192,28 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
                         <span aria-hidden>{su.emoji}</span>{label}
                         {s.state === 'taken' && s.method && <span title={tt('careM_' + s.method)}>· {METHOD_EMOJI[s.method]} {tt('careM_' + s.method)}</span>}
                       </span>
-                      {firstOpen.has(i) && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          <button onClick={() => setConfirmGive(s)} data-testid="care-give"
-                            className="h-9 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[13px] font-black">👪 {tt('careGaveBtn')}</button>
-                        </div>
-                      )}
+                      {firstOpen.has(i) && (() => {
+                        const n = lastNudge(s.medId);
+                        return (
+                          <>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {(s.state === 'due' || s.state === 'missed') && (
+                                <button onClick={() => nudge(s)} disabled={busy} data-testid="care-nudge"
+                                  className="h-9 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[13px] font-black disabled:opacity-60">🔔 {tt('careNudgeBtn')}</button>
+                              )}
+                              <button onClick={() => setConfirmGive(s)} data-testid="care-give"
+                                className="h-9 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[13px] font-black">👪 {tt('careGaveBtn')}</button>
+                            </div>
+                            {n && (
+                              <p data-testid="care-nudge-status" data-seen={n.seenAt ? '1' : '0'}
+                                className={cn('mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[12px] font-black',
+                                  n.seenAt ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300')}>
+                                {n.seenAt ? tt('careNudgeSeen').replace('{t}', time(n.seenAt)) : '🔔 ' + tt('careNudgeSent').replace('{t}', time(n.createdAt))}
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </li>
                 );

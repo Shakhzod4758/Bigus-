@@ -107,7 +107,7 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
     setBusy(true);
     try {
       await api(`/api/care/patients/${encodeURIComponent(p.id)}/doses`, { body: { medId: confirmGive.medId } });
-      say(true, `${confirmGive.medName} ${confirmGive.time} — ✅`);
+      say(true, `✅ 👪 ${confirmGive.medName} · ${confirmGive.time}`);
       await load();
     } catch (e) { say(false, errText(e)); }
     finally { setBusy(false); setConfirmGive(null); }

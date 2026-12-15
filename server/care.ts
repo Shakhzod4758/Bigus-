@@ -216,7 +216,7 @@ export function registerCareRoutes(app: express.Express) {
     const l = db.prepare(`SELECT l.*, c.name FROM care_links l JOIN caregivers c ON c.id = l.caregiver_id
       WHERE l.id = ? AND l.patient_id = ?`).get(req.params.linkId, req.patient.id) as any;
     if (!l) throw new HttpError(404, 'not-found');
-    db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
+    endLink(l);
     audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${tUz('careRel_' + l.relation)}) — bemor o'chirdi`, { patientId: req.patient.id, caregiverId: l.caregiver_id });
     return { ok: true };
   }));
@@ -374,10 +374,19 @@ export function registerCareRoutes(app: express.Express) {
   app.delete('/api/care/patients/:id', requireCaregiver, wrap((req) => {
     const l = linkOr404(req.caregiver.id, req.params.id);
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
+    endLink(l);
     audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-unlink', `${p ? fullName(p) : l.patient_id} — nazoratchi o'zi uzdi`, { patientId: l.patient_id, caregiverId: req.caregiver.id });
     return { ok: true };
   }));
+}
+
+// Ending a link works the same whoever ends it (the patient, the relative or staff): access goes
+// at once, and so does the relative's "alerts read up to" mark, so a later re-link starts clean.
+function endLink(l: { id: string; caregiver_id: string; patient_id: string }) {
+  tx(() => {
+    db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
+    db.prepare('DELETE FROM care_reads WHERE caregiver_id = ? AND patient_id = ?').run(l.caregiver_id, l.patient_id);
+  });
 }
 
 // =================== admin panel (staff session, mounted under /api/admin) ===================
@@ -421,10 +430,7 @@ export function registerCareAdminRoutes(A: express.Router) {
       WHERE l.id = ? AND l.patient_id = ?`).get(req.params.linkId, req.params.id) as any;
     if (!l) throw new HttpError(404, 'not-found');
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    tx(() => {
-      db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);   // access ends at once
-      db.prepare('DELETE FROM care_reads WHERE caregiver_id = ? AND patient_id = ?').run(l.caregiver_id, l.patient_id);
-    });
+    endLink(l);   // access ends at once
     audit(req.staff, 'care-unlink', `${p ? fullName(p) : l.patient_id}: ${l.name} (${tUz('careRel_' + l.relation)}) — xodim uzdi`,
       { patientId: l.patient_id, caregiverId: l.caregiver_id });
     return { ok: true };

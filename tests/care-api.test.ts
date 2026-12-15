@@ -155,6 +155,41 @@ test('the relative can stop following by themselves', async () => {
   assert.equal((await call('GET', `/api/care/patients/${pat.B.id}`, care.C2.token)).status, 404);
 });
 
+test('admin «Nazoratchilar»: staff ends a relative\'s access; journal records who did it', async () => {
+  // C1 follows A again, and leaves an "alerts read" mark that must go with the link
+  const code = await invite(pat.A.token);
+  assert.equal((await call('POST', '/api/care/link', care.C1.token, { code, relation: 'daughter' })).status, 200);
+  assert.equal((await call('POST', `/api/care/patients/${pat.A.id}/alerts/read`, care.C1.token, {})).status, 200);
+
+  const block = await call('GET', `/api/admin/patients/${pat.A.id}/caregivers`, admin);
+  assert.equal(block.status, 200, block.text);
+  assert.equal(block.body.caregivers.length, 1);
+  const c = block.body.caregivers[0];
+  assert.equal(c.name, 'Dilnoza');
+  assert.equal(c.relation, 'daughter');
+  assert.ok(!('password_hash' in c) && !JSON.stringify(block.body).includes('scrypt$'), 'no password hash leaves the server');
+
+  // only staff may call it, and only for the right patient
+  assert.equal((await call('GET', `/api/admin/patients/${pat.A.id}/caregivers`, pat.A.token)).status, 401);
+  assert.equal((await call('DELETE', `/api/admin/patients/${pat.A.id}/caregivers/${c.linkId}`, care.C1.token)).status, 401);
+  assert.equal((await call('DELETE', `/api/admin/patients/${pat.B.id}/caregivers/${c.linkId}`, admin)).status, 404);
+  assert.equal((await call('GET', `/api/care/patients/${pat.A.id}`, care.C1.token)).status, 200, 'still linked');
+
+  assert.equal((await call('DELETE', `/api/admin/patients/${pat.A.id}/caregivers/${c.linkId}`, admin)).status, 200);
+  assert.equal((await call('GET', `/api/care/patients/${pat.A.id}`, care.C1.token)).status, 404, 'access ends at once');
+  assert.equal((await call('POST', `/api/care/patients/${pat.A.id}/nudge`, care.C1.token, {})).status, 404);
+  assert.deepEqual((await call('GET', '/api/me/caregivers', pat.A.token)).body.caregivers, []);
+  assert.equal(srv.db().prepare('SELECT COUNT(*) n FROM care_reads WHERE caregiver_id = ? AND patient_id = ?').get(care.C1.id, pat.A.id)!.n, 0);
+
+  const after = await call('GET', `/api/admin/patients/${pat.A.id}/caregivers`, admin);
+  assert.equal(after.body.caregivers.length, 0);
+  const top = after.body.journal[0];
+  assert.equal(top.action, 'care-unlink');
+  assert.match(top.details, /Dilnoza .* xodim uzdi$/);
+  assert.ok(top.who, 'the staff member is named');
+  assert.ok(after.body.journal.some((j: any) => j.action === 'care-link'), 'the earlier connection is in the journal too');
+});
+
 test('bad input is refused', async () => {
   const code = await invite(pat.A.token);
   assert.equal((await call('POST', '/api/care/link', care.C1.token, { code, relation: 'boss' })).body.error, 'bad-relation');

@@ -53,7 +53,8 @@ export default function CaregiversCard({ patientId, patientName }: { patientId: 
             <li key={c.linkId} className="p-3.5 rounded-2xl bg-white/5 border border-white/5" data-testid="admin-caregiver">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-black text-white truncate">{c.name} <span className="text-violet-300 font-bold text-[12px]">· {REL[c.relation] || c.relation}</span></p>
+                  <p className="font-black text-white break-words leading-tight">{c.name}</p>
+                  <p className="text-violet-300 font-bold text-[12px] mb-0.5" data-testid="admin-caregiver-relation">{REL[c.relation] || c.relation}</p>
                   <p className="text-[12px] text-zinc-400 font-bold">{c.phone}{c.telegramLinked ? ' · Telegram ✅' : ''}</p>
                   <p className="text-[11px] text-zinc-500 mt-0.5">Ulangan: {fmtDate(c.linkedAt)} · oxirgi faollik: {relTime(c.lastSeenAt)}</p>
                 </div>

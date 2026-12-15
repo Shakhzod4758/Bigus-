@@ -41,6 +41,27 @@ bugungi dozani belgilash va kamera tekshiruvini har kim boshidan sinab ko'ra ola
    Dorini qaysi aptekada topish mumkinligini ham qidirib beradi. Faqat davolanish va ilovaga oid savollarga javob beradi.
 9. **Shifokor uchun hisobot**: bemor qabulga 14 kunlik qat'iyat hisobotini chop etib yoki PDF qilib olib boradi.
 
+## Yaqinlar nazorati (farzandlar / yaqinlar uchun)
+
+Bemorning farzandlari yoki yaqinlari dori o'z vaqtida ichilyaptimi, o'z telefonidan kuzatib boradi.
+
+- **Faqat bemor roziligi bilan.** Bemor «Mening yaqinlarim» → «Yaqinimni qo'shish» tugmasini bosib 6 xonali kod va QR oladi
+  (24 soat, bir martalik). Yaqini `/#/care` sahifasida ro'yxatdan o'tib kodni kiritadi. Bemor istalgan payt yaqinini o'chiradi.
+- **Nazoratchi ko'radi:** bugungi dozalar (✅ 📷 / ✋ / 👪 · ⏳ · ❌), 7 va 30 kunlik aniqlik, 30 kunlik grafik, eng ko'p
+  kechikadigan vaqt, dori qoldig'i, 14 kunlik hisobot. **Ko'rmaydi:** shifokorga yozilgan xabarlar, shifokor eslatmasi, AI suhbatlar.
+- **Ogohlantirishlar:** doza vaqtidan 60 daqiqa o'tib ichilmasa; har kuni 21:00 da kunlik xulosa («Onangiz bugun 3 dozadan
+  3 tasini ichdi ✅»); dori 3 kundan kam qolsa. Ilova ichida qizil nishon, Telegram bot ulangan bo'lsa u yerga ham.
+- **«Eslatish»:** nazoratchi bosadi → bemor ekranida «Qizingiz Dilnoza eslatyapti: Amlodipin ichish vaqti» chiqadi →
+  nazoratchida «Yuborildi» → «Ko'rildi ✓». Kuniga 3 ta.
+- **«Ichirdim»:** nazoratchi bugungi dozani tasdiq bilan belgilaydi (👪). Aniqlikka kiradi, tanga berilmaydi, shifokor alohida
+  ko'radi. Ulanish, uzish, «Ichirdim» va «Eslatish» harakatlar jurnaliga yoziladi.
+- Bugungi holat va statistika har doim **bemor vaqti** (Asia/Tashkent) bo'yicha: farzand Moskvada bo'lsa ham kunlar bir xil.
+- Har bir nazoratchi so'rovida server bemorga ulanganini tekshiradi (`server/care.ts`); kod taxminiga qarshi IP, hisob va
+  server bo'yicha cheklov bor.
+
+**Cheklov:** nazoratchining telefon raqami hozircha SMS orqali tasdiqlanmaydi — u faqat login sifatida ishlatiladi.
+Kelajakda SMS tasdiq qo'shiladi.
+
 ## Texnologiyalar
 
 | Qism | Texnologiya |
@@ -83,6 +104,9 @@ npm start                               # build + server → http://localhost:40
 
 # Demo (alohida baza, namunaviy bemorlar):
 npm run demo:seed && npm run demo       # → http://localhost:4100
+
+# Testlar (vaqtinchalik bazada, server/data ga tegmaydi):
+npm test
 ```
 
 Birinchi ishga tushishda admin hisobi yaratiladi, paroli `server/data/BIRINCHI_ADMIN.txt` faylida bo'ladi.
@@ -92,4 +116,18 @@ Ishlab chiqish rejimi: `npm run server` (API, 4000) va `npm run dev` (sayt, 3000
 
 - Kamera tasviri faqat qurilmada qayta ishlanadi, serverga **rasm ham, video ham yuborilmaydi**.
 - AI kaliti va Telegram tokeni faqat serverda turadi, brauzerga berilmaydi.
+
+### Telegram botni sinash (Yaqinlar nazorati)
+
+Token faqat `server/.env` da (`TELEGRAM_BOT_TOKEN=`). Bu fayl `.gitignore` da, git'ga tushmaydi.
+Bitta token bilan faqat bitta server ishlasin, aks holda bot `/start` xabarlarini yo'qotadi (409).
+
+```
+npx tsx server/telegram-check.ts                    # bot ishlayaptimi, webhook, kim ulangan
+npx tsx server/telegram-check.ts --send 901234567   # shu nazoratchiga 4 ta SINOV xabari
+```
+
+Haqiqiy oqim: nazoratchi ilovasida «Telegramni ulash» → botda Start; bemor dozasi 60 daqiqadan
+oshsa ogohlantirish (bir daqiqa ichida); kunlik xulosa 21:00 da (sinov uchun `CARE_DAILY_SUMMARY_AT`);
+«Eslatish» bemorning Telegram'iga boradi (bemor o'z Telegram'ini ulagan bo'lsa).
 - Bemorlar bazasi repozitoriyda yo'q (`server/data/` `.gitignore` ichida).

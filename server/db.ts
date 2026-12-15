@@ -165,11 +165,83 @@ CREATE TABLE IF NOT EXISTS pharmacy_drugs (
 CREATE INDEX IF NOT EXISTS idx_pdrugs_pharmacy ON pharmacy_drugs(pharmacy_id);
 `);
 
+// "Yaqinlar nazorati": relatives (caregivers) who follow a patient's doses, only with the
+// patient's consent — the patient gives them a one-time code, and can remove them at any time.
+db.exec(`
+CREATE TABLE IF NOT EXISTS caregivers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,          -- digits only, e.g. 998901234567 (login; not verified by SMS yet)
+  password_hash TEXT NOT NULL,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  telegram_chat_id TEXT,
+  telegram_link_code TEXT,
+  demo_copy INTEGER NOT NULL DEFAULT 0,
+  last_seen_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+-- who follows whom (many-to-many). Removing the row ends the access at once.
+CREATE TABLE IF NOT EXISTS care_links (
+  id TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  caregiver_id TEXT NOT NULL REFERENCES caregivers(id) ON DELETE CASCADE,
+  relation TEXT NOT NULL,              -- daughter | son | spouse | other
+  created_at INTEGER NOT NULL,
+  UNIQUE (patient_id, caregiver_id)
+);
+CREATE INDEX IF NOT EXISTS idx_care_links_caregiver ON care_links(caregiver_id);
+
+-- one-time 6-digit codes the patient hands out (only a hash is kept), valid 24 hours
+-- alerts for relatives: one row per event (missed dose / daily summary / medicine running out),
+-- de-duplicated by (patient, kind, key). Each relative's "read up to" time is in care_reads.
+CREATE TABLE IF NOT EXISTS care_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                  -- missed | daily | refill
+  key TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  UNIQUE (patient_id, kind, key)
+);
+CREATE TABLE IF NOT EXISTS care_reads (
+  caregiver_id TEXT NOT NULL REFERENCES caregivers(id) ON DELETE CASCADE,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  seen_until INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (caregiver_id, patient_id)
+);
+
+-- "Eslatish": a relative nudges the patient about a dose; seen_at is set when it is on the patient's screen.
+CREATE TABLE IF NOT EXISTS care_nudges (
+  id TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  caregiver_id TEXT NOT NULL REFERENCES caregivers(id) ON DELETE CASCADE,
+  med_id TEXT NOT NULL,
+  med_name TEXT NOT NULL,
+  time TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_care_nudges_patient ON care_nudges(patient_id, created_at);
+
+CREATE TABLE IF NOT EXISTS care_invites (
+  code_hash TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+`);
+
 // Columns added after the first release — add them to older databases.
 function addColumn(table: string, column: string, def: string) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as any[];
   if (!cols.some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
 }
+// The patient / relative an audit entry is about (Yaqinlar nazorati journal in the admin panel).
+addColumn('audit_log', 'patient_id', 'TEXT');
+addColumn('audit_log', 'caregiver_id', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_audit_patient ON audit_log(patient_id, id)');
 addColumn('patients', 'demo_copy', 'INTEGER NOT NULL DEFAULT 0'); // demo site: a visitor's own copy of the demo patient
 addColumn('pharmacies', 'gallery', "TEXT NOT NULL DEFAULT '[]'");   // extra photos (JSON array of urls)
 addColumn('pharmacies', 'source', "TEXT NOT NULL DEFAULT ''");      // '' = added by staff, 'apteka.uz', 'osm'

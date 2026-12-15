@@ -5,6 +5,7 @@ import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, courseDate, localD
 import { tierOf } from '../../lib/shop';
 import { Card, Btn, Field, inputCls, Empty, Modal, FREQUENCY_LABELS, DEFAULT_TIMES, SHOP_ITEM_LABELS, SEVERITY, errText, fmtDate, fmtDateTime, relTime, rateColor } from './ui';
 import { cn } from '../../lib/utils';
+import CaregiversCard from './Caregivers';
 
 type Filter = 'all' | 'risk' | 'nomeds' | 'reports' | 'notelegram';
 type Sort = 'newest' | 'name' | 'adherence' | 'lastSeen';
@@ -87,6 +88,7 @@ export function PatientList({ openPatient, search }: { openPatient: (id: string)
                   <span className="px-2 py-1 rounded-md bg-white/5 text-[11px] font-bold text-zinc-300">💊 {p.activeMeds} faol</span>
                   {p.activeMeds > 0 && <span className="px-2 py-1 rounded-md bg-white/5 text-[11px] font-bold text-zinc-300">Bugun qolgan: {p.todayPending}</span>}
                   {p.telegramLinked && <span className="px-2 py-1 rounded-md bg-sky-500/15 text-[11px] font-bold text-sky-300">Telegram</span>}
+                  {p.caregivers > 0 && <span className="px-2 py-1 rounded-md bg-violet-500/15 text-[11px] font-bold text-violet-300">👪 {p.caregivers} nazoratchi</span>}
                   {p.newReports > 0 && <span className="px-2 py-1 rounded-md bg-red-500/15 text-[11px] font-bold text-red-300">{p.newReports} yangi xabar</span>}
                   {p.pendingRedemptions > 0 && <span className="px-2 py-1 rounded-md bg-amber-500/15 text-[11px] font-bold text-amber-300">{p.pendingRedemptions} so'rov</span>}
                   {!p.pinSet && <span className="px-2 py-1 rounded-md bg-zinc-500/15 text-[11px] font-bold text-zinc-400">PIN o'rnatilmagan</span>}
@@ -247,6 +249,8 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
             <textarea className={inputCls} rows={4} value={note} onChange={e => { setNote(e.target.value); setNoteDirty(true); }} placeholder="Masalan: penitsillinga allergiya" />
             <Btn className="mt-3 w-full" disabled={!noteDirty} onClick={() => act(async () => { await api(`/api/admin/patients/${id}`, { method: 'PATCH', body: { doctorNote: note } }); setNoteDirty(false); })}>Saqlash</Btn>
           </Card>
+
+          <CaregiversCard patientId={id} patientName={p.fullName} />
         </div>
 
         <div className="xl:col-span-2 space-y-6">
@@ -266,7 +270,8 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
                   const lastTaken = [...(m.history || [])].reverse().find((h: any) => h.action === 'taken');
                   const takenEntries = (m.history || []).filter((h: any) => h.action === 'taken' && h.method);
                   const byCamera = takenEntries.filter((h: any) => h.method === 'camera').length;
-                  const methodLabel = (h: any) => h?.method === 'camera' ? ' · 📷 kamera bilan' : h?.method === 'manual' ? ' · ✋ qo‘lda' : '';
+                  const byCaregiver = takenEntries.filter((h: any) => h.method === 'caregiver').length;
+                  const methodLabel = (h: any) => h?.method === 'camera' ? ' · 📷 kamera bilan' : h?.method === 'manual' ? ' · ✋ qo‘lda' : h?.method === 'caregiver' ? ' · 👪 yaqini berdi' : '';
                   return (
                     <div key={m.id} className={cn('p-4 md:p-5 rounded-2xl border', m.status === 'stopped' ? 'bg-white/[0.02] border-white/5 opacity-70' : 'bg-white/5 border-white/10')}>
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -293,6 +298,7 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
                         <span>Qabul qilingan: {m.totalPills - m.remainingPills}/{m.totalPills}</span>
                         {!finished && !notStarted && <span>Bugun: {takenOn(m, idx)}/{ppd}</span>}
                         {takenEntries.length > 0 && <span title="Bemor dorini kamera tekshiruvi orqali ichganini tasdiqlagan dozalar">Kamera bilan tasdiqlangan: {byCamera}/{takenEntries.length}</span>}
+                        {byCaregiver > 0 && <span className="text-violet-300" title="Yaqinlar nazorati: dozani bemorning yaqini «Ichirdim» deb belgilagan">👪 Yaqini bergan: {byCaregiver}</span>}
                         <span>Oxirgi qabul: {lastTaken ? fmtDateTime(lastTaken.timestamp) + methodLabel(lastTaken) : '—'}</span>
                       </div>
                       <div className="flex flex-wrap gap-2 mt-4">

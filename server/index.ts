@@ -15,6 +15,10 @@ import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceIn
 import { SHOP_ITEMS, REWARD_LIMITS } from '../src/lib/shop.ts';
 import { normText as norm } from '../src/lib/search.ts';
 import { DEMO_ADMIN, DEMO_DOCTOR, DEMO_PATIENT, DEMO_COPY_HOURS } from './demo-config.ts';
+import { HttpError, bad, wrap, str, limit } from './http.ts';
+import { registerCareRoutes, registerCareAdminRoutes } from './care.ts';
+import { recordDose } from './doses.ts';
+import { freshenToday } from './demo-today.ts';
 
 // Public demo site (server/demo.ts sets this): one-click sign-in for judges, and
 // actions that would spoil the demo for the next visitor are switched off.
@@ -30,22 +34,8 @@ app.use((_req, res, next) => {
   next();
 });
 
-// ---------- small helpers ----------
-class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
-const bad = (code: string) => new HttpError(400, code);
-const wrap = (fn: (req: express.Request, res: express.Response) => any) =>
-  (req: express.Request, res: express.Response) => {
-    Promise.resolve().then(() => fn(req, res)).then(
-      (data) => { if (!res.headersSent) res.json(data ?? { ok: true }); },
-      (e) => {
-        if (e instanceof HttpError) return res.status(e.status).json({ error: e.code });
-        console.error(e);
-        res.status(500).json({ error: 'server-error' });
-      });
-  };
-
+// ---------- small helpers (HttpError, wrap, str, limit: server/http.ts) ----------
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); // Telegram HTML
-const str = (v: any, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v).getTime());
 const isTime = (v: any) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const FREQS = ['onceDaily', 'twiceDaily', 'thriceDaily', 'fourDaily'];
@@ -95,17 +85,6 @@ function rewardsToday(patientId: string) {
   const get = (k: string) => rows.find(r => r.kind === k) || { amount: 0, count: 0 };
   return { games: get('game').amount, walkGifts: get('walk-gift').count, walkDone: get('walk-complete').count > 0 };
 }
-
-// ---- simple per-IP rate limits (stop scripts from creating thousands of accounts or AI calls) ----
-const hits = new Map<string, number[]>();
-function limit(req: express.Request, bucket: string, max: number, windowMs: number) {
-  const key = bucket + ':' + (req.ip || '?'), t = now();
-  const list = (hits.get(key) || []).filter(x => t - x < windowMs);
-  if (list.length >= max) throw new HttpError(429, 'too-many');
-  list.push(t);
-  hits.set(key, list);
-}
-setInterval(() => { const t = now(); for (const [k, v] of hits) if (!v.some(x => t - x < 3600_000)) hits.delete(k); }, 600_000);
 
 const staffToApi = (s: any) => ({ id: s.id, email: s.email, name: s.name, role: s.role, createdAt: s.created_at });
 const getPatient = (id: string) => db.prepare('SELECT * FROM patients WHERE id = ?').get(id) as any;
@@ -236,6 +215,8 @@ function demoPatientSession(req: express.Request) {
       insertRow('reports', { ...r, id: newId(), patient_id: id, medication_id: r.medication_id ? medMap.get(r.medication_id) ?? null : null });
     for (const r of db.prepare('SELECT * FROM redemptions WHERE patient_id = ?').all(base.id) as any[])
       insertRow('redemptions', { ...r, id: newId(), patient_id: id });
+    // a realistic "today" with one dose already missed (server/demo-today.ts)
+    freshenToday(id);
   });
   return { token: createSession('patient', id), user: patientToApi(getPatient(id)) };
 }
@@ -298,31 +279,12 @@ app.post('/api/me/telegram-unlink', requirePatient, wrap((req) => {
 // awards the coins itself, so none of this can be faked from the browser.
 app.post('/api/doses', requirePatient, wrap((req) => {
   const medId = str(req.body.medId, 64);
-  return tx(() => {
-    const row = db.prepare('SELECT * FROM medications WHERE id = ? AND patient_id = ?').get(medId, req.patient.id) as any;
-    if (!row) throw new HttpError(404, 'not-found');
-    if (row.status !== 'active') throw bad('course-stopped');
-    const med = medToApi(row);
-    let idx = dayIndexFor(med);
-    const asked = Number(req.body.dayIndex);
-    if (isRehearsal(req.patient.id) && Number.isInteger(asked)) idx = asked;
-    if (idx < 0 || idx >= med.durationDays) throw bad('not-today');
-    const ppd = pillsPerDay(med);
-    const current = takenOn(med, idx);
-    if (current >= ppd) throw bad('already-taken');
-    const pills = [...med.pillsTaken];
-    while (pills.length < med.durationDays) pills.push(0);
-    pills[idx] = current + 1;
-    // How the patient confirmed it: the camera check, or the "confirm manually" button.
-    const method = req.body.method === 'camera' ? 'camera' : 'manual';
-    const history = [...med.history, { dayIndex: idx, timestamp: now(), action: 'taken', method }];
-    db.prepare('UPDATE medications SET pills_taken = ?, history = ? WHERE id = ?').run(JSON.stringify(pills), JSON.stringify(history), medId);
-
-    const reward = Math.round(50 / ppd);
-    const streak = computeStreak(patientMeds(req.patient.id).filter(m => m.status !== 'stopped'));
-    db.prepare('UPDATE patients SET h_coins = h_coins + ?, xp = xp + ?, streak = ? WHERE id = ?').run(reward, reward, streak, req.patient.id);
-    return { reward, user: patientToApi(getPatient(req.patient.id)), meds: patientMeds(req.patient.id) };
-  });
+  const asked = Number(req.body.dayIndex);
+  // How the patient confirmed it: the camera check, or the "confirm manually" button.
+  const method = req.body.method === 'camera' ? 'camera' : 'manual';
+  const { reward } = recordDose(req.patient.id, medId, method,
+    isRehearsal(req.patient.id) && Number.isInteger(asked) ? { dayIndex: asked } : {});
+  return { reward, user: patientToApi(getPatient(req.patient.id)), meds: patientMeds(req.patient.id) };
 }));
 
 app.post('/api/rewards/game', requirePatient, wrap((req) => {
@@ -486,6 +448,7 @@ function patientSummary(p: any) {
     medsTotal: meds.length,
     todayPending: today.pending,
     newReports, pendingRedemptions,
+    caregivers: (db.prepare('SELECT COUNT(*) c FROM care_links WHERE patient_id = ?').get(p.id) as any).c,
   };
 }
 
@@ -914,6 +877,10 @@ A.get('/system', wrap(() => ({
   yandexKey: !!yandexKey(),
   dbSizeKb: Math.round(fs.statSync(DB_PATH).size / 1024),
 })));
+
+// "Yaqinlar nazorati": relatives following a patient (server/care.ts)
+registerCareRoutes(app);
+registerCareAdminRoutes(A);
 
 app.use('/api/admin', A);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'not-found' }));

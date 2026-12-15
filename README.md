@@ -1,0 +1,95 @@
+# BIGUS — dori kursini oxirigacha yetkazish
+
+**BIGUS** — bemor shifokor tayinlagan dorini o'z vaqtida va oxirigacha ichishiga yordam beradigan veb-ilova.
+Bemor dorini **kamera oldida ichadi, ilovaning o'zi buni tekshiradi**. Shifokor esa har bir bemorining qat'iyatini
+real vaqtda ko'rib turadi. Ilova o'zbek (lotin va kirill), rus va ingliz tillarida ishlaydi.
+
+> JSST ma'lumotiga ko'ra, rivojlangan mamlakatlarda surunkali kasalligi bor bemorlarning o'rtacha **atigi 50%**
+> davolanishga to'liq amal qiladi, rivojlanayotgan mamlakatlarda bu ko'rsatkich bundan ham past.
+> Dori kursini yarmida tashlab qo'yish davolanishni samarasiz qiladi va antibiotiklarga chidamlilikni oshiradi.
+
+## 🔗 Sinab ko'rish (ro'yxatdan o'tmasdan)
+
+| | |
+|---|---|
+| **Demo sayt** | https://demo-bigus-189-74-99-110.sslip.io |
+| Bemor sifatida | Bosh sahifada **«Bemor sifatida kirish»** tugmasi (bir bosishda) |
+| Admin panel | **«Admin panel (shifokor / hamshira)»** tugmasi yoki `/#/admin` → `demo@bigus.uz` / `Demo2026` |
+| Qo'lda kirish (bemor) | Karimov Aziz Botirovich, 15.01.1980, PIN `123456` |
+
+Demo saytdagi bemorlar va ularning tarixi **namunaviy** (haqiqiy odamlar emas). Aptekalar xaritasi esa **haqiqiy**:
+Toshkentdagi 1702 ta apteka. Har bir mehmon demo bemorning **o'z nusxasini** oladi, shuning uchun
+bugungi dozani belgilash va kamera tekshiruvini har kim boshidan sinab ko'ra oladi. Asosiy ishchi sayt: https://bigus.uz
+
+## Ilova qanday ishlaydi
+
+1. **Shifokor dori tayinlaydi**: nomi, dozasi, kuniga necha mahal, soatlari, necha kun, maxsus ko'rsatma.
+2. **Bemor kiradi**: F.I.O, tug'ilgan sana va 6 xonali PIN. Dori jadvali va bugungi dozalar darhol paydo bo'ladi.
+3. **Eslatma**: dori vaqti kelganda ilovada va Telegram botda (ilova yopiq bo'lsa ham) xabar keladi.
+   Demo saytda Telegram ataylab o'chirilgan: namunaviy bemorlarga xabar yuborilmasligi uchun.
+4. **Kamera bilan tasdiq**: bemor dorini kameraga ko'rsatadi va og'ziga soladi. MediaPipe yuz va qo'l modeli
+   **telefonning o'zida** ketma-ketlikni tekshiradi: yuz → dori barmoqlar orasida → qo'l ochiq og'izga → og'iz yopildi.
+   Video hech qayerga yuborilmaydi. Kamera ishlamasa, qo'lda tasdiqlash ham bor, lekin shifokor qaysi usul
+   ishlatilganini (📷 yoki ✋) ko'radi.
+5. **Shifokor kuzatadi**: aniqlik foizi, qat'iyati past «xavfli» bemorlar, 14 kunlik grafik, kamera bilan tasdiqlangan
+   dozalar ulushi, CSV eksport. Bemor nojo'ya ta'sir haqida yozsa, shifokor javob beradi.
+6. **Motivatsiya**: har bir doza, video dars testi va yurish topshirig'i uchun H-Coin beriladi. Tangani
+   do'kondagi sovg'alarga almashtirish mumkin. Barcha mukofotlarni server hisoblaydi va cheklaydi.
+7. **Dori tugasa**: «Dori qoldig'i» kartasi necha kunga yetishini ko'rsatadi. «Qayerdan olaman?» tugmasi
+   xaritada shu dori bor aptekani topadi.
+8. **BIGUS AI** (Claude): bemorning dori jadvali, bugungi dozalari va shifokor ko'rsatmalarini biladi.
+   Dorini qaysi aptekada topish mumkinligini ham qidirib beradi. Faqat davolanish va ilovaga oid savollarga javob beradi.
+9. **Shifokor uchun hisobot**: bemor qabulga 14 kunlik qat'iyat hisobotini chop etib yoki PDF qilib olib boradi.
+
+## Texnologiyalar
+
+| Qism | Texnologiya |
+|---|---|
+| Frontend | React 19, TypeScript, Vite 6, Tailwind CSS 4, Motion, Recharts |
+| Kompyuter ko'rishi | Google MediaPipe Tasks Vision: Face Landmarker + Hand Landmarker (brauzerda, WebAssembly/GPU) |
+| Backend | Node.js 22, Express 4, o'rnatilgan SQLite (`node:sqlite`) |
+| Sun'iy intellekt | Anthropic Claude (Haiku 5.5), tool use: `find_medicine`, bemor konteksti |
+| Xarita | Yandex Maps JS API 2.1 (klasterlar), Leaflet (yurish topshirig'i, GPS) |
+| Bildirishnomalar | Telegram Bot API (server orqali) |
+| Ma'lumot manbalari | apteka.uz ochiq sahifalari va OpenStreetMap (aptekalar), gopharm.uz schema.org (dori narxlari) |
+| Xavfsizlik | scrypt (parol/PIN), tasodifiy sessiya tokenlari (bazada faqat hash), 5 xato urinishdan keyin blok, IP bo'yicha cheklovlar |
+| Server | Ubuntu VPS, nginx + Let's Encrypt HTTPS, systemd, har kecha bazaning zaxira nusxasi |
+
+## Loyiha tuzilishi
+
+```
+src/
+  components/          bemor ilovasi (Dashboard, CameraCheck, Pharmacies, Insights, Games, Shop, ...)
+  components/admin/    shifokor paneli (Overview, Patients, Inbox, Pharmacies, Content, Settings)
+  lib/adherence.ts     doza / aniqlik / seriya hisobi (frontend va server bir xil kodni ishlatadi)
+  lib/intakeCheck.ts   kamera tekshiruvi mantig'i (yuz + qo'l nuqtalari → «dori ichildi»)
+server/
+  index.ts             REST API
+  db.ts, auth.ts       SQLite sxema, sessiyalar, parol hash
+  ai.ts, ai-context.ts Claude: bemor konteksti va find_medicine vositasi
+  telegram.ts          eslatmalar boti
+  seed-demo.ts         demo baza (namunaviy bemorlar), demo.ts — demo server
+  import-*.ts          aptekalar va dorilarni ochiq manbalardan import qilish
+```
+
+## Ishga tushirish (lokal)
+
+Node.js 22+ kerak.
+
+```bash
+npm install
+cp server/.env.example server/.env      # ANTHROPIC_API_KEY, TELEGRAM_BOT_TOKEN ixtiyoriy
+npm start                               # build + server → http://localhost:4000 (shifokor: /#/admin)
+
+# Demo (alohida baza, namunaviy bemorlar):
+npm run demo:seed && npm run demo       # → http://localhost:4100
+```
+
+Birinchi ishga tushishda admin hisobi yaratiladi, paroli `server/data/BIRINCHI_ADMIN.txt` faylida bo'ladi.
+Ishlab chiqish rejimi: `npm run server` (API, 4000) va `npm run dev` (sayt, 3000).
+
+## Maxfiylik
+
+- Kamera tasviri faqat qurilmada qayta ishlanadi, serverga **rasm ham, video ham yuborilmaydi**.
+- AI kaliti va Telegram tokeni faqat serverda turadi, brauzerga berilmaydi.
+- Bemorlar bazasi repozitoriyda yo'q (`server/data/` `.gitignore` ichida).

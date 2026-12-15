@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, client, ADMIN, type TestServer } from './helpers.ts';
+import { dayKeyTz } from '../src/lib/care.ts';
 
 let srv: TestServer;
 let call: ReturnType<typeof client>;

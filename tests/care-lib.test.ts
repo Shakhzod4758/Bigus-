@@ -1,7 +1,7 @@
 // Pure logic: today's dose slots / traffic light (src/lib/care.ts) and the adherence math it relies on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { todaySlots, summarise, normPhone, fmtPhone } from '../src/lib/care.ts';
+import { todaySlots, summarise, normPhone, fmtPhone, zonedNow, fmtTimeTz, dayKeyTz } from '../src/lib/care.ts';
 import { computeAdherence, expectedOnDay, computeStreak, pillsPerDay, skippedAtStart } from '../src/lib/adherence.ts';
 import { todayStr } from './helpers.ts';
 
@@ -80,4 +80,14 @@ test('phone numbers: stored as digits, shown nicely', () => {
   assert.equal(normPhone('+998 (90) 123-45-67'), '998901234567');
   assert.equal(normPhone('12'), null);
   assert.equal(fmtPhone('998901234567'), '+998 90 123 45 67');
+});
+
+test("patient time zone: a moment is shown in Tashkent time, whatever the browser's zone", () => {
+  // 20:30 UTC on 15 Dec = 01:30 on 16 Dec in Tashkent (UTC+5): a son in New York (15:30) must see the 16th.
+  const moment = new Date('2026-12-15T20:30:00Z');
+  const z = zonedNow('Asia/Tashkent', moment);
+  assert.deepEqual([z.getFullYear(), z.getMonth() + 1, z.getDate(), z.getHours(), z.getMinutes()], [2026, 12, 16, 1, 30]);
+  assert.equal(fmtTimeTz(moment.getTime()), '01:30');
+  assert.equal(dayKeyTz(moment.getTime()), '2026-12-16');
+  assert.equal(fmtTimeTz(moment.getTime(), 'Europe/Moscow'), '23:30');
 });

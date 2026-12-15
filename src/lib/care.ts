@@ -104,3 +104,29 @@ export function fmtPhone(d: string): string {
   const m = /^998(\d{2})(\d{3})(\d{2})(\d{2})$/.exec(d || '');
   return m ? `+998 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : (d ? '+' + d : '');
 }
+
+// ---- the patient's time zone ----
+// Everything a relative sees is in the PATIENT's time ("mother in Samarkand, son in Moscow"):
+// the server computes today's doses and statistics in Asia/Tashkent; the browser formats times
+// and builds the printable report with these helpers instead of its own clock.
+export const PATIENT_TZ = 'Asia/Tashkent';
+
+// A Date whose LOCAL fields (getHours, getDate...) show the wall-clock time in `tz` at moment `at`.
+// Lets the existing local-time schedule math (adherence.ts) run "as if" the browser were in Tashkent.
+export function zonedNow(tz: string = PATIENT_TZ, at: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(at);
+  const n = (type: string) => Number(parts.find(p => p.type === type)?.value);
+  return new Date(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second'));
+}
+
+// "08:04" — a moment shown in the patient's time.
+export function fmtTimeTz(ms: number, tz: string = PATIENT_TZ): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
+}
+
+// "2026-12-15" — the patient's calendar day of a moment.
+export function dayKeyTz(ms: number, tz: string = PATIENT_TZ): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+}

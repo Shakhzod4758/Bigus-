@@ -22,6 +22,7 @@ import { hashSecret, verifySecret, createSession, requirePatient, requireCaregiv
 import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts';
 import { computeAdherenceInRange, computeStreak, dayIndexFor } from '../src/lib/adherence.ts';
 import { todaySlots, summarise, normPhone, RELATIONS } from '../src/lib/care.ts';
+import { analyse } from '../src/lib/insights.ts';
 
 export const INVITE_HOURS = 24;
 const MAX_CAREGIVERS_PER_PATIENT = 10;
@@ -56,6 +57,24 @@ export function careSummary(p: any, link: any, at = new Date()) {
     streak: computeStreak(meds.filter(m => m.status !== 'stopped'), at),
   };
 }
+
+// 7 / 30-day adherence, the 30-day chart and punctuality — worked out HERE, in the patient's
+// time zone (server TZ = Asia/Tashkent), so a relative abroad gets the same days and numbers.
+export function careStats(meds: any[], at = new Date()) {
+  const a = analyse(meds, at);
+  const started = meds.filter(m => m.status !== 'stopped' && dayIndexFor(m, at) >= 0);
+  const today = new Date(at); today.setHours(0, 0, 0, 0);
+  const monthFrom = new Date(today); monthFrom.setDate(monthFrom.getDate() - 29);
+  return {
+    week: a.week,
+    month: computeAdherenceInRange(started, monthFrom, today, at).rate,
+    daily: a.daily,
+    punct: { total: a.punct.total, avgDelay: a.punct.avgDelay, worstTime: a.punct.worstTime, worstDelay: a.punct.worstDelay },
+    camera: a.camera,
+    today: localDay(at),
+  };
+}
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function patientsOf(caregiverId: string) {
   const links = db.prepare('SELECT * FROM care_links WHERE caregiver_id = ? ORDER BY created_at').all(caregiverId) as any[];
@@ -175,12 +194,14 @@ export function registerCareRoutes(app: express.Express) {
     const l = linkOr404(req.caregiver.id, req.params.id);
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
     if (!p) throw new HttpError(404, 'not-found');
+    const meds = patientMeds(p.id);
     return {
       patient: { ...careSummary(p, l), fullName: `${p.last_name} ${p.first_name} ${p.father_name}`, birthDate: p.birth_date },
-      meds: patientMeds(p.id),
-      // Today's doses are worked out on the server (Tashkent time), so a son working abroad
-      // sees the same "missed / due" as the patient, whatever his phone's time zone.
-      slots: todaySlots(patientMeds(p.id)),
+      meds,
+      // Today's doses and the statistics are worked out on the server (Tashkent time), so a son
+      // working abroad sees the same "missed / due" and the same days as the patient.
+      slots: todaySlots(meds),
+      stats: careStats(meds),
     };
   }));
 

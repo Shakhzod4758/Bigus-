@@ -4,20 +4,23 @@
  * late (from Insights' analysis), the medicine supply (RefillCard) and the 14-day report (DoctorReport).
  * Refreshes every 10 seconds. Never shows the patient's messages to the doctor or AI chats.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BarChart, Bar, XAxis, ResponsiveContainer, Cell, Tooltip } from 'recharts';
 import { ArrowLeft, Flame, Clock, FileText, ShieldCheck, UserMinus, CalendarDays, Activity } from 'lucide-react';
 import { api, poll, ApiError } from '../../lib/api';
-import { summarise, type DoseSlot } from '../../lib/care';
-import { computeAdherenceInRange, dayIndexFor } from '../../lib/adherence';
+import { summarise, zonedNow, fmtTimeTz, dayKeyTz, type DoseSlot } from '../../lib/care';
 import { cn, longDate } from '../../lib/utils';
-import { analyse } from '../Insights';
 import RefillCard from '../RefillCard';
 import DoctorReport from '../DoctorReport';
 import { STATUS_UI, useT, type CareSummary } from './shared';
 
-type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[] };
+type Stats = {
+  week: number | null; month: number | null; camera: number | null; today: string;
+  daily: { label: string; rate: number | null; shown: number; taken: number; expected: number }[];
+  punct: { total: number; avgDelay: number; worstTime: string; worstDelay: number };
+};
+type Detail = { patient: CareSummary & { fullName: string; birthDate: string }; meds: any[]; slots: DoseSlot[]; stats: Stats };
 
 const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
   taken: { emoji: '✅', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
@@ -27,7 +30,6 @@ const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
   skipped: { emoji: '–', cls: 'bg-zinc-500/5 text-zinc-400' },
 };
 const METHOD_EMOJI: Record<string, string> = { camera: '📷', manual: '✋', caregiver: '👪' };
-const DAY = 86400000;
 
 export default function CarePatient({ onGone }: { onGone: () => void }) {
   const { tt, language } = useT();
@@ -44,28 +46,20 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
   }, [id, onGone]);
   useEffect(() => { setD(null); load(); return poll(load, 10_000); }, [load]);
 
-  const stats = useMemo(() => {
-    if (!d) return null;
-    const a = analyse(d.meds);
-    const started = d.meds.filter(m => m.status !== 'stopped' && dayIndexFor(m) >= 0);
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const month = computeAdherenceInRange(started, new Date(today.getTime() - 29 * DAY), today).rate;
-    return { a, month };
-  }, [d]);
-
-  const time = (ms: number) => new Date(ms).toLocaleTimeString(language === 'ru' ? 'ru-RU' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  // All times are the PATIENT's (Asia/Tashkent), whatever time zone this phone is in.
+  const time = (ms: number) => fmtTimeTz(ms);
   const back = <button onClick={() => nav('/care')} className="mb-3 inline-flex items-center gap-1.5 text-[14px] font-bold text-zinc-600 dark:text-zinc-300"><ArrowLeft className="w-4 h-4" />{tt('careBack')}</button>;
 
   if (gone) return <div className="mt-2">{back}<p className="glass-panel rounded-[28px] p-6 text-center font-bold text-zinc-600 dark:text-zinc-300">{tt('careNotFound')}</p></div>;
-  if (!d || !stats) return <div className="mt-2">{back}<div className="h-40 rounded-[28px] bg-white/60 dark:bg-white/5 animate-pulse" /></div>;
+  if (!d) return <div className="mt-2">{back}<div className="h-40 rounded-[28px] bg-white/60 dark:bg-white/5 animate-pulse" /></div>;
 
   const p = d.patient;
   const today = summarise(d.slots);
   const ui = STATUS_UI[today.status];
   const Icon = ui.icon;
-  const { a, month } = stats;
+  const a = d.stats, month = d.stats.month;
   const lastSeen = p.lastSeenAt
-    ? (new Date(p.lastSeenAt).toDateString() === new Date().toDateString() ? time(p.lastSeenAt) : `${longDate(p.lastSeenAt, language)} ${time(p.lastSeenAt)}`)
+    ? (dayKeyTz(p.lastSeenAt) === d.stats.today ? time(p.lastSeenAt) : `${longDate(zonedNow(undefined, new Date(p.lastSeenAt)), language)} ${time(p.lastSeenAt)}`)
     : tt('careNever');
 
   const stop = async () => {
@@ -125,7 +119,7 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
       </section>
 
       {/* ---- statistics ---- */}
-      <section className="grid grid-cols-3 gap-2.5">
+      <section className="grid grid-cols-3 gap-2.5" data-testid="care-stats" data-week={String(a.week)} data-month={String(month)} data-today={a.today}>
         <Kpi icon={<CalendarDays className="w-4 h-4" />} label={tt('careWeek')} value={a.week} />
         <Kpi icon={<Activity className="w-4 h-4" />} label={tt('careMonth')} value={month} />
         <div className="glass-panel rounded-[22px] p-3.5 border-white/60 dark:border-white/10">
@@ -136,7 +130,7 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
 
       <section className="glass-panel rounded-[28px] p-5 border-white/60 dark:border-white/10">
         <h2 className="text-[16px] font-black mb-2">{tt('careChart30')}</h2>
-        <div className="h-36 -mx-1">
+        <div className="h-36 -mx-1" data-testid="care-chart" data-days={a.daily.map(x => `${x.label}:${x.taken}/${x.expected}`).join(',')}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={a.daily} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
               <XAxis dataKey="label" tick={{ fontSize: 9, fill: isDark ? '#94a3b8' : '#71717a' }} interval={6} tickLine={false} axisLine={false} />
@@ -162,7 +156,7 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
       </section>
 
       {/* same card as the patient's, worded for the relative ("the patient's medicines") */}
-      <RefillCard meds={d.meds} t={(k: string) => tt(k === 'refillSubtitle' ? 'careRefillSubtitle' : k)} />
+      <RefillCard meds={d.meds} now={zonedNow()} t={(k: string) => tt(k === 'refillSubtitle' ? 'careRefillSubtitle' : k)} />
 
       <button onClick={() => setReport(true)} className="w-full h-14 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-black flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20">
         <FileText className="w-5 h-5" />{tt('careFullReport')}
@@ -172,7 +166,7 @@ export default function CarePatient({ onGone }: { onGone: () => void }) {
       <p className="text-center text-[12px] text-zinc-500 font-medium">{tt('careAutoUpdate')}</p>
       <button onClick={stop} className="w-full h-12 rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400 font-bold flex items-center justify-center gap-2"><UserMinus className="w-4 h-4" />{tt('careStopFollow')}</button>
 
-      {report && <DoctorReport user={{ fullName: p.fullName, birthDate: p.birthDate }} meds={d.meds} reports={[]} t={tt} language={language} onClose={() => setReport(false)} />}
+      {report && <DoctorReport user={{ fullName: p.fullName, birthDate: p.birthDate }} meds={d.meds} reports={[]} t={tt} language={language} now={zonedNow()} onClose={() => setReport(false)} />}
     </div>
   );
 }

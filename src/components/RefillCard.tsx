@@ -11,11 +11,11 @@ import { cn } from '../lib/utils';
 type T = (k: any) => string;
 
 // onFind is optional: a relative's view (Yaqinlar nazorati) shows the supply without the pharmacy button.
-export default function RefillCard({ meds, t, onFind }: { meds: any[]; t: T; onFind?: (name: string) => void }) {
+export default function RefillCard({ meds, t, onFind, now }: { meds: any[]; t: T; onFind?: (name: string) => void; now?: Date }) {
   const rows = meds
     .filter(m => m.status === 'active')
     .map(m => {
-      const idx = dayIndexFor(m), ppd = pillsPerDay(m);
+      const idx = dayIndexFor(m, now), ppd = pillsPerDay(m);
       if (idx >= m.durationDays) return null;                       // course finished
       const courseDaysLeft = m.durationDays - Math.max(0, idx);
       const daysLeft = Math.floor((m.remainingPills ?? 0) / Math.max(1, ppd));

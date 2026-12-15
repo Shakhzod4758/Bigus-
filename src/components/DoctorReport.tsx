@@ -12,15 +12,18 @@ import { cn, longDate } from '../lib/utils';
 
 type T = (k: any) => string;
 
-export default function DoctorReport({ user, meds, reports, t, language, onClose }: { user: any; meds: any[]; reports: any[]; t: T; language: string; onClose: () => void }) {
+// `now` (optional): the clock to build the report on. Yaqinlar nazorati passes the patient's
+// wall-clock time (Asia/Tashkent), so a relative in another time zone sees the same days.
+export default function DoctorReport({ user, meds, reports, t, language, onClose, now }: { user: any; meds: any[]; reports: any[]; t: T; language: string; onClose: () => void; now?: Date }) {
+  const at = now ?? new Date();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const shown = meds.filter(m => dayIndexFor(m) >= 0);
-  const all = computeAdherence(shown).rate;
+  const shown = meds.filter(m => dayIndexFor(m, at) >= 0);
+  const all = computeAdherence(shown, at).rate;
   const taken = (m: any) => (m.history || []).filter((h: any) => h.action === 'taken');
   const cam = shown.flatMap(taken).filter((h: any) => h.method).length
     ? Math.round(shown.flatMap(taken).filter((h: any) => h.method === 'camera').length / shown.flatMap(taken).filter((h: any) => h.method).length * 100) : null;
@@ -43,7 +46,7 @@ export default function DoctorReport({ user, meds, reports, t, language, onClose
             <div>
               <p className="text-[11px] font-black tracking-[0.2em] text-cyan-600 uppercase">BIGUS · {t('docReportTitle')}</p>
               <h2 className="text-[24px] sm:text-[28px] font-black leading-tight mt-1">{user?.fullName}</h2>
-              <p className="text-sm text-zinc-500 font-medium">{t('reportBorn')}: {user?.birthDate} · {t('reportDate')}: {longDate(Date.now(), language)}</p>
+              <p className="text-sm text-zinc-500 font-medium">{t('reportBorn')}: {user?.birthDate} · {t('reportDate')}: {longDate(at, language)}</p>
             </div>
             <div className="flex gap-3">
               <div className="text-center px-4 py-2 rounded-2xl bg-zinc-50 border border-zinc-200">
@@ -59,8 +62,8 @@ export default function DoctorReport({ user, meds, reports, t, language, onClose
 
           {/* medicines */}
           {shown.length === 0 ? <p className="text-zinc-500 font-bold">{t('reportNoMeds')}</p> : shown.map(m => {
-            const idx = Math.min(dayIndexFor(m), m.durationDays - 1), ppd = pillsPerDay(m);
-            const sum = computeAdherence([m]);
+            const idx = Math.min(dayIndexFor(m, at), m.durationDays - 1), ppd = pillsPerDay(m);
+            const sum = computeAdherence([m], at);
             const rate = sum.rate;
             const days = Array.from({ length: 14 }, (_, k) => idx - 13 + k).filter(i => i >= 0);
             return (
@@ -68,7 +71,7 @@ export default function DoctorReport({ user, meds, reports, t, language, onClose
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="text-[18px] font-black">{m.customName}{m.dosage ? <span className="text-zinc-500 font-bold"> · {m.dosage}</span> : null}{m.status === 'stopped' && <span className="ml-2 text-[11px] font-black text-zinc-500 uppercase">({t('reportStopped')})</span>}</p>
-                    <p className="text-[13px] text-zinc-600 font-medium"> {t(m.frequencyKey === 'fourTimesDaily' ? 'fourDaily' : m.frequencyKey)} · {m.scheduledTimes.join(', ')} · {t('reportCourse').replace('{d}', String(Math.min(dayIndexFor(m) + 1, m.durationDays))).replace('{n}', String(m.durationDays))}</p>
+                    <p className="text-[13px] text-zinc-600 font-medium"> {t(m.frequencyKey === 'fourTimesDaily' ? 'fourDaily' : m.frequencyKey)} · {m.scheduledTimes.join(', ')} · {t('reportCourse').replace('{d}', String(Math.min(dayIndexFor(m, at) + 1, m.durationDays))).replace('{n}', String(m.durationDays))}</p>
                     {m.instructions && <p className="text-[12px] text-zinc-500 mt-0.5">{t('reportInstr')}: {m.instructions}</p>}
                   </div>
                   <div className="text-right">

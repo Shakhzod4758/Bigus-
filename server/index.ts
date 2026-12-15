@@ -16,7 +16,7 @@ import { SHOP_ITEMS, REWARD_LIMITS } from '../src/lib/shop.ts';
 import { normText as norm } from '../src/lib/search.ts';
 import { DEMO_ADMIN, DEMO_DOCTOR, DEMO_PATIENT, DEMO_COPY_HOURS } from './demo-config.ts';
 import { HttpError, bad, wrap, str, limit } from './http.ts';
-import { registerCareRoutes } from './care.ts';
+import { registerCareRoutes, registerCareAdminRoutes } from './care.ts';
 import { recordDose } from './doses.ts';
 import { freshenToday } from './demo-today.ts';
 
@@ -448,6 +448,7 @@ function patientSummary(p: any) {
     medsTotal: meds.length,
     todayPending: today.pending,
     newReports, pendingRedemptions,
+    caregivers: (db.prepare('SELECT COUNT(*) c FROM care_links WHERE patient_id = ?').get(p.id) as any).c,
   };
 }
 
@@ -879,6 +880,7 @@ A.get('/system', wrap(() => ({
 
 // "Yaqinlar nazorati": relatives following a patient (server/care.ts)
 registerCareRoutes(app);
+registerCareAdminRoutes(A);
 
 app.use('/api/admin', A);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'not-found' }));

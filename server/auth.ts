@@ -110,7 +110,7 @@ export function cleanupSessions() {
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
 }
 
-export function audit(staff: any, action: string, details = '') {
-  db.prepare('INSERT INTO audit_log(staff_id, staff_name, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(staff?.id || null, staff?.name || null, action, details, now());
+export function audit(staff: any, action: string, details = '', about: { patientId?: string | null; caregiverId?: string | null } = {}) {
+  db.prepare('INSERT INTO audit_log(staff_id, staff_name, action, details, created_at, patient_id, caregiver_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(staff?.id || null, staff?.name || null, action, details, now(), about.patientId ?? null, about.caregiverId ?? null);
 }

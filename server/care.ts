@@ -17,6 +17,7 @@
 // A caregiver never receives the doctor's notes, the patient's messages to the doctor or AI chats.
 import crypto from 'node:crypto';
 import type express from 'express';
+import { fmtPhone } from '../src/lib/care.ts';
 import { db, newId, now, tx, medToApi } from './db.ts';
 import { hashSecret, verifySecret, createSession, requirePatient, requireCaregiver, MAX_ATTEMPTS, LOCK_MINUTES, audit } from './auth.ts';
 import { HttpError, bad, wrap, str, limit, hitLimit, overLimit } from './http.ts';
@@ -206,7 +207,7 @@ export function registerCareRoutes(app: express.Express) {
       WHERE l.id = ? AND l.patient_id = ?`).get(req.params.linkId, req.patient.id) as any;
     if (!l) throw new HttpError(404, 'not-found');
     db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
-    audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${tUz('careRel_' + l.relation)}) — bemor o'chirdi`);
+    audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${tUz('careRel_' + l.relation)}) — bemor o'chirdi`, { patientId: req.patient.id, caregiverId: l.caregiver_id });
     return { ok: true };
   }));
 
@@ -302,7 +303,7 @@ export function registerCareRoutes(app: express.Express) {
       db.prepare('DELETE FROM care_invites WHERE code_hash = ?').run(inv.code_hash); // one-time
       db.prepare('INSERT INTO care_links(id, patient_id, caregiver_id, relation, created_at) VALUES (?, ?, ?, ?, ?)').run(id, p.id, c.id, relation, now());
     });
-    audit({ name: `Nazoratchi: ${c.name}` }, 'care-link', `${fullName(p)} ← ${c.name} (${tUz('careRel_' + relation)})`);
+    audit({ name: `Nazoratchi: ${c.name}` }, 'care-link', `${fullName(p)} ← ${c.name} (${tUz('careRel_' + relation)})`, { patientId: p.id, caregiverId: c.id });
     return { patient: careSummary(p, db.prepare('SELECT * FROM care_links WHERE id = ?').get(id)) };
   }));
 
@@ -332,7 +333,7 @@ export function registerCareRoutes(app: express.Express) {
     hitLimit('care-dose:' + req.caregiver.id, 60, 3600_000);
     const r = recordDose(l.patient_id, str(req.body.medId, 64), 'caregiver');
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${tUz('careRel_' + l.relation)})`);
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${tUz('careRel_' + l.relation)})`, { patientId: l.patient_id, caregiverId: req.caregiver.id });
     return { ok: true };
   }));
 
@@ -352,7 +353,7 @@ export function registerCareRoutes(app: express.Express) {
     db.prepare('INSERT INTO care_nudges(id, patient_id, caregiver_id, med_id, med_name, time, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, l.patient_id, req.caregiver.id, med.id, med.customName, slot?.time || '', now());
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${tUz('careRel_' + l.relation)})`);
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${tUz('careRel_' + l.relation)})`, { patientId: l.patient_id, caregiverId: req.caregiver.id });
     const rel = tUz('careRelYour_' + l.relation);
     notifyPatient(l.patient_id, `🔔 <b>${esc(rel)} ${esc(req.caregiver.name)} eslatyapti</b>: ${esc(med.customName)} ichish vaqti${slot?.time ? ` (${slot.time})` : ''}`);
     return { ok: true };
@@ -362,7 +363,58 @@ export function registerCareRoutes(app: express.Express) {
     const l = linkOr404(req.caregiver.id, req.params.id);
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
     db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
-    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-unlink', `${p ? fullName(p) : l.patient_id} — nazoratchi o'zi uzdi`);
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-unlink', `${p ? fullName(p) : l.patient_id} — nazoratchi o'zi uzdi`, { patientId: l.patient_id, caregiverId: req.caregiver.id });
+    return { ok: true };
+  }));
+}
+
+// =================== admin panel (staff session, mounted under /api/admin) ===================
+//   GET    /api/admin/patients/:id/caregivers          → the "Nazoratchilar" block: who follows the
+//                                                        patient, their activity, and the journal
+//   DELETE /api/admin/patients/:id/caregivers/:linkId  → a doctor / nurse ends a relative's access
+// Staff see the relative's name, phone and relation — never their password or sessions.
+const CARE_ACTIONS = ['care-link', 'care-unlink', 'care-dose', 'care-nudge'];
+const WEEK = 7 * 86400_000;
+
+export function careAdminData(patientId: string) {
+  const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(patientId) as any;
+  if (!p) throw new HttpError(404, 'not-found');
+  const since = now() - WEEK;
+  const caregivers = (db.prepare(`SELECT l.id AS linkId, l.relation, l.created_at AS linkedAt, c.id AS caregiverId, c.name, c.phone,
+      c.last_seen_at AS lastSeenAt, c.telegram_chat_id IS NOT NULL AS telegramLinked
+    FROM care_links l JOIN caregivers c ON c.id = l.caregiver_id WHERE l.patient_id = ? ORDER BY l.created_at`).all(p.id) as any[])
+    .map(r => {
+      const nudges = db.prepare('SELECT COUNT(*) n, SUM(seen_at IS NOT NULL) seen FROM care_nudges WHERE patient_id = ? AND caregiver_id = ? AND created_at >= ?')
+        .get(p.id, r.caregiverId, since) as any;
+      const gave = (db.prepare(`SELECT COUNT(*) n FROM audit_log WHERE patient_id = ? AND caregiver_id = ? AND action = 'care-dose' AND created_at >= ?`)
+        .get(p.id, r.caregiverId, since) as any).n;
+      return { ...r, phone: fmtPhone(r.phone), telegramLinked: !!r.telegramLinked, nudges7d: nudges.n || 0, nudgesSeen7d: nudges.seen || 0, gave7d: gave };
+    });
+  // Journal: entries recorded with this patient's id, plus older care entries (before the
+  // patient_id column existed) that name the patient at the start of their details.
+  const ph = CARE_ACTIONS.map(() => '?').join(',');
+  const journal = db.prepare(`SELECT id, action, details, staff_name AS who, created_at AS createdAt FROM audit_log
+    WHERE action IN (${ph}) AND (patient_id = ? OR (patient_id IS NULL AND (details LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\')))
+    ORDER BY id DESC LIMIT 100`).all(...CARE_ACTIONS, p.id, ...[': ', ' ← ', ' — '].map(sep => likePrefix(fullName(p) + sep))) as any[];
+  const inv = db.prepare('SELECT expires_at FROM care_invites WHERE patient_id = ? AND expires_at > ?').get(p.id, now()) as any;
+  return { caregivers, journal, inviteExpiresAt: inv?.expires_at ?? null };
+}
+const likePrefix = (s: string) => s.replace(/[\\%_]/g, m => '\\' + m) + '%';
+
+export function registerCareAdminRoutes(A: express.Router) {
+  A.get('/patients/:id/caregivers', wrap((req) => careAdminData(req.params.id)));
+
+  A.delete('/patients/:id/caregivers/:linkId', wrap((req) => {
+    const l = db.prepare(`SELECT l.*, c.name FROM care_links l JOIN caregivers c ON c.id = l.caregiver_id
+      WHERE l.id = ? AND l.patient_id = ?`).get(req.params.linkId, req.params.id) as any;
+    if (!l) throw new HttpError(404, 'not-found');
+    const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
+    tx(() => {
+      db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);   // access ends at once
+      db.prepare('DELETE FROM care_reads WHERE caregiver_id = ? AND patient_id = ?').run(l.caregiver_id, l.patient_id);
+    });
+    audit(req.staff, 'care-unlink', `${p ? fullName(p) : l.patient_id}: ${l.name} (${tUz('careRel_' + l.relation)}) — xodim uzdi`,
+      { patientId: l.patient_id, caregiverId: l.caregiver_id });
     return { ok: true };
   }));
 }

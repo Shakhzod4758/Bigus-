@@ -13,6 +13,7 @@ const ACTIONS: Record<string, string> = {
   'import-drugs': "Dorilar ro'yxatini yukladi", 'yandex-key': 'Yandex xarita kaliti',
   'add-video': "Video qo'shdi", 'edit-video': 'Videoni tahrirladi', 'delete-video': "Videoni o'chirdi",
   'export-patients': "Bemorlar ro'yxatini yuklab oldi", 'add-staff': "Xodim qo'shdi", 'delete-staff': "Xodimni o'chirdi",
+  'care-link': 'Yaqini ulandi', 'care-unlink': 'Yaqinining ulanishi uzildi', 'care-dose': '«Ichirdim» — yaqini dozani berdi', 'care-nudge': '«Eslatish» — yaqini eslatdi',
 };
 
 export default function Settings({ staff }: { staff: any }) {

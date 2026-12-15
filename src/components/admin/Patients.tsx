@@ -5,6 +5,7 @@ import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, courseDate, localD
 import { tierOf } from '../../lib/shop';
 import { Card, Btn, Field, inputCls, Empty, Modal, FREQUENCY_LABELS, DEFAULT_TIMES, SHOP_ITEM_LABELS, SEVERITY, errText, fmtDate, fmtDateTime, relTime, rateColor } from './ui';
 import { cn } from '../../lib/utils';
+import CaregiversCard from './Caregivers';
 
 type Filter = 'all' | 'risk' | 'nomeds' | 'reports' | 'notelegram';
 type Sort = 'newest' | 'name' | 'adherence' | 'lastSeen';
@@ -87,6 +88,7 @@ export function PatientList({ openPatient, search }: { openPatient: (id: string)
                   <span className="px-2 py-1 rounded-md bg-white/5 text-[11px] font-bold text-zinc-300">💊 {p.activeMeds} faol</span>
                   {p.activeMeds > 0 && <span className="px-2 py-1 rounded-md bg-white/5 text-[11px] font-bold text-zinc-300">Bugun qolgan: {p.todayPending}</span>}
                   {p.telegramLinked && <span className="px-2 py-1 rounded-md bg-sky-500/15 text-[11px] font-bold text-sky-300">Telegram</span>}
+                  {p.caregivers > 0 && <span className="px-2 py-1 rounded-md bg-violet-500/15 text-[11px] font-bold text-violet-300">👪 {p.caregivers} nazoratchi</span>}
                   {p.newReports > 0 && <span className="px-2 py-1 rounded-md bg-red-500/15 text-[11px] font-bold text-red-300">{p.newReports} yangi xabar</span>}
                   {p.pendingRedemptions > 0 && <span className="px-2 py-1 rounded-md bg-amber-500/15 text-[11px] font-bold text-amber-300">{p.pendingRedemptions} so'rov</span>}
                   {!p.pinSet && <span className="px-2 py-1 rounded-md bg-zinc-500/15 text-[11px] font-bold text-zinc-400">PIN o'rnatilmagan</span>}
@@ -247,6 +249,8 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
             <textarea className={inputCls} rows={4} value={note} onChange={e => { setNote(e.target.value); setNoteDirty(true); }} placeholder="Masalan: penitsillinga allergiya" />
             <Btn className="mt-3 w-full" disabled={!noteDirty} onClick={() => act(async () => { await api(`/api/admin/patients/${id}`, { method: 'PATCH', body: { doctorNote: note } }); setNoteDirty(false); })}>Saqlash</Btn>
           </Card>
+
+          <CaregiversCard patientId={id} patientName={p.fullName} />
         </div>
 
         <div className="xl:col-span-2 space-y-6">

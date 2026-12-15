@@ -238,6 +238,10 @@ function addColumn(table: string, column: string, def: string) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as any[];
   if (!cols.some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
 }
+// The patient / relative an audit entry is about (Yaqinlar nazorati journal in the admin panel).
+addColumn('audit_log', 'patient_id', 'TEXT');
+addColumn('audit_log', 'caregiver_id', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_audit_patient ON audit_log(patient_id, id)');
 addColumn('patients', 'demo_copy', 'INTEGER NOT NULL DEFAULT 0'); // demo site: a visitor's own copy of the demo patient
 addColumn('pharmacies', 'gallery', "TEXT NOT NULL DEFAULT '[]'");   // extra photos (JSON array of urls)
 addColumn('pharmacies', 'source', "TEXT NOT NULL DEFAULT ''");      // '' = added by staff, 'apteka.uz', 'osm'

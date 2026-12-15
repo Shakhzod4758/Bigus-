@@ -49,6 +49,13 @@ Bemorning farzandlari yoki yaqinlari dori o'z vaqtida ichilyaptimi, o'z telefoni
   (24 soat, bir martalik). Yaqini `/#/care` sahifasida ro'yxatdan o'tib kodni kiritadi. Bemor istalgan payt yaqinini o'chiradi.
 - **Nazoratchi ko'radi:** bugungi dozalar (✅ 📷 / ✋ / 👪 · ⏳ · ❌), 7 va 30 kunlik aniqlik, 30 kunlik grafik, eng ko'p
   kechikadigan vaqt, dori qoldig'i, 14 kunlik hisobot. **Ko'rmaydi:** shifokorga yozilgan xabarlar, shifokor eslatmasi, AI suhbatlar.
+- **Ogohlantirishlar:** doza vaqtidan 60 daqiqa o'tib ichilmasa; har kuni 21:00 da kunlik xulosa («Onangiz bugun 3 dozadan
+  3 tasini ichdi ✅»); dori 3 kundan kam qolsa. Ilova ichida qizil nishon, Telegram bot ulangan bo'lsa u yerga ham.
+- **«Eslatish»:** nazoratchi bosadi → bemor ekranida «Qizingiz Dilnoza eslatyapti: Amlodipin ichish vaqti» chiqadi →
+  nazoratchida «Yuborildi» → «Ko'rildi ✓». Kuniga 3 ta.
+- **«Ichirdim»:** nazoratchi bugungi dozani tasdiq bilan belgilaydi (👪). Aniqlikka kiradi, tanga berilmaydi, shifokor alohida
+  ko'radi. Ulanish, uzish, «Ichirdim» va «Eslatish» harakatlar jurnaliga yoziladi.
+- Bugungi holat va statistika har doim **bemor vaqti** (Asia/Tashkent) bo'yicha: farzand Moskvada bo'lsa ham kunlar bir xil.
 - Har bir nazoratchi so'rovida server bemorga ulanganini tekshiradi (`server/care.ts`); kod taxminiga qarshi IP, hisob va
   server bo'yicha cheklov bor.
 

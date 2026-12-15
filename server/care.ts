@@ -204,7 +204,7 @@ export function registerCareRoutes(app: express.Express) {
       WHERE l.id = ? AND l.patient_id = ?`).get(req.params.linkId, req.patient.id) as any;
     if (!l) throw new HttpError(404, 'not-found');
     db.prepare('DELETE FROM care_links WHERE id = ?').run(l.id);
-    audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${l.relation}) — bemor o'chirdi`);
+    audit({ name: `Bemor: ${fullName(req.patient)}` }, 'care-unlink', `${l.name} (${tUz('careRel_' + l.relation)}) — bemor o'chirdi`);
     return { ok: true };
   }));
 
@@ -297,7 +297,7 @@ export function registerCareRoutes(app: express.Express) {
       db.prepare('DELETE FROM care_invites WHERE code_hash = ?').run(inv.code_hash); // one-time
       db.prepare('INSERT INTO care_links(id, patient_id, caregiver_id, relation, created_at) VALUES (?, ?, ?, ?, ?)').run(id, p.id, c.id, relation, now());
     });
-    audit({ name: `Nazoratchi: ${c.name}` }, 'care-link', `${fullName(p)} ← ${c.name} (${relation})`);
+    audit({ name: `Nazoratchi: ${c.name}` }, 'care-link', `${fullName(p)} ← ${c.name} (${tUz('careRel_' + relation)})`);
     return { patient: careSummary(p, db.prepare('SELECT * FROM care_links WHERE id = ?').get(id)) };
   }));
 
@@ -327,7 +327,7 @@ export function registerCareRoutes(app: express.Express) {
     hitLimit('care-dose:' + req.caregiver.id, 60, 3600_000);
     const r = recordDose(l.patient_id, str(req.body.medId, 64), 'caregiver');
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${l.relation})`);
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-dose', `${fullName(p)}: ${r.medName} ${r.slotTime} — yaqini berdi (${tUz('careRel_' + l.relation)})`);
     return { ok: true };
   }));
 
@@ -347,7 +347,7 @@ export function registerCareRoutes(app: express.Express) {
     db.prepare('INSERT INTO care_nudges(id, patient_id, caregiver_id, med_id, med_name, time, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, l.patient_id, req.caregiver.id, med.id, med.customName, slot?.time || '', now());
     const p = db.prepare('SELECT * FROM patients WHERE id = ?').get(l.patient_id) as any;
-    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${l.relation})`);
+    audit({ name: `Nazoratchi: ${req.caregiver.name}` }, 'care-nudge', `${fullName(p)}: ${med.customName} ${slot?.time || ''} — eslatdi (${tUz('careRel_' + l.relation)})`);
     const rel = tUz('careRelYour_' + l.relation);
     notifyPatient(l.patient_id, `🔔 <b>${esc(rel)} ${esc(req.caregiver.name)} eslatyapti</b>: ${esc(med.customName)} ichish vaqti${slot?.time ? ` (${slot.time})` : ''}`);
     return { ok: true };

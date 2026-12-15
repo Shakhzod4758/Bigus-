@@ -26,7 +26,12 @@ export default function FamilyModal({ onClose }: { onClose: () => void }) {
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
-    try { setRows((await api<{ caregivers: Row[] }>('/api/me/caregivers')).caregivers); }
+    try {
+      const r = await api<{ caregivers: Row[]; inviteExpiresAt: number | null }>('/api/me/caregivers');
+      setRows(r.caregivers);
+      // The code on screen was used (codes are one-time): close it so the new relative is in view.
+      if (!r.inviteExpiresAt) setInvite(null);
+    }
     catch { setError(t('errorOccurred')); }
   }, [t]);
   useEffect(() => { load(); }, [load]);
@@ -131,8 +136,8 @@ export default function FamilyModal({ onClose }: { onClose: () => void }) {
               <div className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white font-black flex items-center justify-center">{r.name.slice(0, 1).toUpperCase()}</div>
               <div className="min-w-0 flex-1">
                 <p className="font-black text-zinc-900 dark:text-white truncate">{r.name} <span className="font-bold text-zinc-500">· {tt('careRel_' + r.relation)}</span></p>
-                <p className="text-[12px] text-zinc-500 font-medium flex items-center gap-1 flex-wrap">
-                  <Phone className="w-3 h-3" />{fmtPhone(r.phone)} · {tt('careSince').replace('{date}', longDate(r.createdAt, language))}
+                <p className="text-[12px] text-zinc-500 font-medium">
+                  <Phone className="inline w-3 h-3 mr-1 -mt-0.5" />{fmtPhone(r.phone)} · {tt('careSince').replace('{date}', longDate(r.createdAt, language))}
                 </p>
               </div>
               <button onClick={() => remove(r)} aria-label={tt('careRemove')} title={tt('careRemove')}

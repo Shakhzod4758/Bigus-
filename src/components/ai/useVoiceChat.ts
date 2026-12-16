@@ -10,7 +10,8 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
   enabled: boolean;
   language: string;
   // sends the recognised text as a spoken question; resolves with the answer to read aloud (or null)
-  onSpokenText: (text: string) => Promise<string | null>;
+  // and, when the server prepared it, the streaming audio URL for it
+  onSpokenText: (text: string) => Promise<{ text: string; speakUrl?: string } | null>;
 }) {
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [seconds, setSeconds] = useState(0);
@@ -23,11 +24,11 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
   const showError = useCallback((key: string) => { setError(key); setTimeout(() => setError(e => (e === key ? null : e)), 6000); }, []);
   const stopTick = () => { if (tick.current) clearInterval(tick.current); tick.current = null; };
 
-  const speak = useCallback(async (text: string, key: string, fromTap = false) => {
+  const speak = useCallback(async (text: string, key: string, fromTap = false, streamUrl?: string) => {
     if (fromTap) unlockAudio();
     setSpeakingKey(key);
     setPhase('speaking');
-    const r = await speakText(text, language);
+    const r = await speakText(text, language, undefined, streamUrl);
     setSpeakingKey(k => (k === key ? null : k));
     setPhase(p => (p === 'speaking' ? 'idle' : p));
     if (r === 'limit') showError('aiVoiceLimit');
@@ -51,7 +52,7 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
       setPhase('thinking');
       const reply = await onSpokenText(tr.text);
       if (!reply) { setPhase('idle'); return; }
-      await speak(reply, 'last');
+      await speak(reply.text, 'last', false, reply.speakUrl);
     } finally { finishing.current = false; }
   }, [language, onSpokenText, showError, speak]);
 

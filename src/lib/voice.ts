@@ -1,5 +1,5 @@
 // BIGUS AI voice in the browser: record the microphone, send it to /api/ai/transcribe, and play
-// answers from /api/ai/speak. The ElevenLabs key is only on the server.
+// answers streamed from /api/ai/speak/stream (fallback /api/ai/speak). The ElevenLabs key is only on the server.
 //
 // iPhone Safari plays audio only from a tap. So the SAME <audio> element is "unlocked" with a
 // silent clip inside the mic / 🔊 tap, and the answer (which arrives seconds later) plays through it.
@@ -32,21 +32,33 @@ export function stopSpeaking() {
   const a = audioEl();
   a.pause();
   a.onended = null;
+  a.onerror = null;
+  a.onplaying = null;
   if (currentUrl) { URL.revokeObjectURL(currentUrl); currentUrl = null; }
 }
 
 export type SpeakResult = 'played' | 'voice-off' | 'limit' | 'error';
 
-// Fetch the spoken answer and play it. Resolves when playback ENDS (or fails).
-export async function speakText(text: string, language: string, onStart?: () => void): Promise<SpeakResult> {
+const authHeaders = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.get('patient') || ''}` });
+
+function play(src: string, onStart?: () => void): Promise<SpeakResult | 'unsupported'> {
+  const a = audioEl();
+  a.muted = false;
+  a.src = src;
+  let started = false;
+  return new Promise((resolve) => {
+    a.onended = () => { stopSpeaking(); resolve('played'); };
+    a.onerror = () => resolve(started ? 'error' : 'unsupported');
+    a.onplaying = () => { if (!started) { started = true; onStart?.(); } };
+    a.play().catch((e) => resolve(e?.name === 'NotAllowedError' ? 'error' : 'unsupported'));
+  });
+}
+
+// Old way, kept as a fallback: the whole mp3 first, then play.
+async function speakWhole(text: string, language: string, onStart?: () => void): Promise<SpeakResult> {
   let r: Response;
-  try {
-    r = await fetch('/api/ai/speak', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.get('patient') || ''}` },
-      body: JSON.stringify({ text, language }),
-    });
-  } catch { return 'error'; }
+  try { r = await fetch('/api/ai/speak', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ text, language }) }); }
+  catch { return 'error'; }
   if (r.status === 429) return 'limit';
   if (!(r.headers.get('content-type') || '').includes('audio')) {
     const j = await r.json().catch(() => ({}));
@@ -55,14 +67,27 @@ export async function speakText(text: string, language: string, onStart?: () => 
   const blob = await r.blob();
   stopSpeaking();
   currentUrl = URL.createObjectURL(blob);
-  const a = audioEl();
-  a.muted = false;
-  a.src = currentUrl;
-  return new Promise<SpeakResult>((resolve) => {
-    a.onended = () => { stopSpeaking(); resolve('played'); };
-    a.onerror = () => resolve('error');
-    a.play().then(() => onStart?.()).catch(() => resolve('error'));
-  });
+  const res = await play(currentUrl, onStart);
+  return res === 'unsupported' ? 'error' : res;
+}
+
+// Speak an answer: streamed (the first words play while the rest is still being made). `streamUrl`
+// comes ready with a spoken question's answer; otherwise a ticket is asked for. Resolves when
+// playback ENDS (or fails). If this browser can't play the stream, falls back to the whole file.
+export async function speakText(text: string, language: string, onStart?: () => void, streamUrl?: string): Promise<SpeakResult> {
+  let url = streamUrl;
+  if (!url) {
+    let r: Response;
+    try { r = await fetch('/api/ai/speak/start', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ text, language }) }); }
+    catch { return 'error'; }
+    if (r.status === 429) return 'limit';
+    const j = await r.json().catch(() => ({}));
+    if (!j?.ok) return j?.reason === 'voice-off' ? 'voice-off' : 'error';
+    url = String(j.url);
+  }
+  stopSpeaking();
+  const res = await play(url, onStart);
+  return res === 'unsupported' ? speakWhole(text, language, onStart) : res;
 }
 
 // ---- recording ----

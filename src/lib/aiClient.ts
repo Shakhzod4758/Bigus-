@@ -2,7 +2,7 @@
 // inside the public JavaScript bundle.
 import { api } from './api';
 
-export type ChatResult = ({ ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' }) & { cards?: any[] };
+export type ChatResult = ({ ok: true; text: string; speakUrl?: string } | { ok: false; reason: 'not-configured' | 'error' }) & { cards?: any[] };
 
 export async function generateHealthTip(_medNames: string[], language: string): Promise<string | null> {
   try {

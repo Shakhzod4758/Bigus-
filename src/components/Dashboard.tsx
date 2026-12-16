@@ -502,7 +502,7 @@ export default function Dashboard() {
 
   // Typed (voice=false) or spoken (voice=true) question to BIGUS AI. Resolves with the answer text
   // (read aloud by useVoiceChat for spoken questions only).
-  const handleSendMessage = async (preset?: string, opts: { voice?: boolean } = {}): Promise<string | null> => {
+  const handleSendMessage = async (preset?: string, opts: { voice?: boolean } = {}): Promise<{ text: string; speakUrl?: string } | null> => {
     const text = (typeof preset === 'string' ? preset : userInput).trim();
     if (!text || isTyping) return null;
     const newMsg: ChatMessage = { role: 'user', content: text, timestamp: Date.now(), voice: !!opts.voice };
@@ -523,7 +523,7 @@ export default function Dashboard() {
     setIsTyping(false);
     // a "ha" may have marked a dose: refresh the plan right away
     if ((result.cards || []).some((c: any) => c.type === 'done')) refreshMe();
-    return ok ? reply : null;
+    return 'text' in result ? { text: reply, speakUrl: result.speakUrl } : null;
   };
 
   // ---- voice + action cards ----

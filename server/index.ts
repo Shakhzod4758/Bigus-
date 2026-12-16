@@ -13,6 +13,7 @@ import { patientContext, findMedicine } from './ai-context.ts';
 import { proposeMarkDose, proposeMessageDoctor, confirmAction, cancelAction, pendingAction, isYes, isNo, nextDoses, type ChatCard, type AskMethod } from './ai-actions.ts';
 import { isEmergency } from './safety.ts';
 import { voiceConfigured, transcribe, speak } from './voice.ts';
+import { createSpeechTicket, handleSpeechStream } from './speech-stream.ts';
 import { translations } from '../src/lib/i18n.ts';
 import { startTelegram, telegramConfigured, getBotUsername, linkCodeFor, notifyPatient } from './telegram.ts';
 import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceInRange, computeStreak, todaySummary, localDateStr } from '../src/lib/adherence.ts';
@@ -387,6 +388,12 @@ app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   const language = LANGS.includes(req.body.language) ? req.body.language : 'uz';
   const voice = req.body.voice === true;
   const method: AskMethod = voice ? 'voice' : 'chat';
+  // A spoken question gets its spoken answer ready at once (saves one round trip): speakUrl.
+  const reply = <T extends { ok?: boolean; text?: string }>(o: T): T & { speakUrl?: string } => {
+    if (!voice || !voiceConfigured || !o.text || o.ok === false) return o;
+    try { voiceLimit(req, 'tts'); } catch { return o; }   // over the limit: the app asks /speak/start and shows why
+    return { ...o, speakUrl: createSpeechTicket(req.patient.id, o.text, language) };
+  };
   const cards: ChatCard[] = [];
   if (isEmergency(message)) cards.push({ type: 'emergency' });
 
@@ -395,14 +402,14 @@ app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   if (pending && (isYes(message) || isNo(message))) {
     if (isNo(message)) {
       cards.push(cancelAction(req.patient.id, pending.id));
-      return { ok: true, text: tr(language, 'aiActCancelledReply'), cards, confirmedId: pending.id };
+      return reply({ ok: true, text: tr(language, 'aiActCancelledReply'), cards, confirmedId: pending.id });
     }
     try {
       const card = confirmAction(req.patient.id, pending.id);
       cards.push(card);
-      return { ok: true, text: doneText(card, language), cards, confirmedId: pending.id };
+      return reply({ ok: true, text: doneText(card, language), cards, confirmedId: pending.id });
     } catch (e) {
-      if (e instanceof HttpError) return { ok: true, text: tr(language, 'aiActErr_' + e.code), cards, confirmedId: pending.id };
+      if (e instanceof HttpError) return reply({ ok: true, text: tr(language, 'aiActErr_' + e.code), cards, confirmedId: pending.id });
       throw e;
     }
   }
@@ -429,7 +436,7 @@ app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   // Only the newest proposal is live (a new one cancels the older); show one card of each other kind.
   const lastConfirm = [...cards].reverse().find(c => c.type === 'confirm');
   const shown = cards.filter((c, k) => c.type === 'confirm' ? c === lastConfirm : cards.findIndex(x => x.type === c.type) === k);
-  return { ...r, cards: shown };
+  return reply({ ...r, cards: shown });
 }));
 
 // ---- Voice (ElevenLabs, server/voice.ts) — protects the paid credit: per patient per day,
@@ -470,6 +477,17 @@ app.post('/api/ai/speak', requirePatient, wrap(async (req, res) => {
   res.setHeader('X-Voice-Ms', String(r.ms));
   res.end(r.audio);
 }));
+
+// Streaming text -> speech: a one-off ticket (with the patient's token), then a plain GET that an
+// <audio> element can play while the audio is still being generated (server/speech-stream.ts).
+app.post('/api/ai/speak/start', requirePatient, wrap((req) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  const text = str(req.body.text, 2000);
+  if (!text) throw bad('empty');
+  voiceLimit(req, 'tts');
+  return { ok: true, url: createSpeechTicket(req.patient.id, text, LANGS.includes(req.body.language) ? req.body.language : 'uz') };
+}));
+app.get('/api/ai/speak/stream/:id', (req, res) => handleSpeechStream(req, res));
 
 // The "Ha" / "Yo'q" buttons under a proposal.
 app.post('/api/ai/actions/:id/confirm', requirePatient, wrap((req) => {

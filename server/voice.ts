@@ -1,6 +1,7 @@
 // Voice for BIGUS AI — ElevenLabs, called ONLY from the server (the key never reaches the browser).
 //   Speech to Text: POST {base}/v1/speech-to-text  (multipart: model_id, file, language_code) -> { text, language_code, ... }
 //   Text to Speech: POST {base}/v1/text-to-speech/{voice_id}?output_format=…  (json: text, model_id, language_code) -> audio/mpeg
+//   Streaming TTS:  POST {base}/v1/text-to-speech/{voice_id}/stream?output_format=…  (same body) -> audio stream
 // Models (ElevenLabs docs, "Models"): TTS eleven_v4_turbo — supports Uzbek (uz), ~100 ms; eleven_flash_v2_5 and
 // eleven_multilingual_v2 do NOT support Uzbek. STT scribe_v2 (scribe_v1 is deprecated). Both can be changed in .env.
 // Audio is never written to disk. Any ElevenLabs failure (no credit, network, 15 s timeout) returns
@@ -67,22 +68,29 @@ export function speakableText(text: string): string {
     .slice(0, 900);
 }
 
+function ttsCall(clean: string, language: string, stream: boolean, signal: AbortSignal) {
+  const url = `${BASE}/v1/text-to-speech/${encodeURIComponent(VOICE_ID)}${stream ? '/stream' : ''}?output_format=${encodeURIComponent(TTS_FORMAT)}`;
+  const call = (withLang: boolean) => fetch(url, {
+    method: 'POST',
+    headers: { 'xi-api-key': KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+    body: JSON.stringify({ text: clean, model_id: TTS_MODEL, ...(withLang ? { language_code: LANG[language] || 'uz' } : {}) }),
+    signal,
+  });
+  return (async () => {
+    let r = await call(true);
+    // some models don't take language_code (docs: not for multilingual_v2) — try once without it
+    if ((r.status === 400 || r.status === 422) && /language/i.test(await r.clone().text().catch(() => ''))) r = await call(false);
+    return r;
+  })();
+}
+
 export async function speak(text: string, language: string): Promise<{ ok: true; audio: Buffer; ms: number } | VoiceFail> {
   if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
   const clean = speakableText(text);
   if (!clean) return { ok: false, reason: 'empty' };
   const t0 = Date.now();
-  const url = `${BASE}/v1/text-to-speech/${encodeURIComponent(VOICE_ID)}?output_format=${encodeURIComponent(TTS_FORMAT)}`;
-  const call = (withLang: boolean) => fetch(url, {
-    method: 'POST',
-    headers: { 'xi-api-key': KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-    body: JSON.stringify({ text: clean, model_id: TTS_MODEL, ...(withLang ? { language_code: LANG[language] || 'uz' } : {}) }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
   try {
-    let r = await call(true);
-    // some models don't take language_code (docs: not for multilingual_v2) — try once without it
-    if ((r.status === 400 || r.status === 422) && /language/i.test(await r.clone().text().catch(() => ''))) r = await call(false);
+    const r = await ttsCall(clean, language, false, AbortSignal.timeout(TIMEOUT_MS));
     if (!r.ok) return fail('tts', await errorText(r));
     const audio = Buffer.from(await r.arrayBuffer());
     if (!audio.length) return fail('tts', 'empty audio');
@@ -90,5 +98,43 @@ export async function speak(text: string, language: string): Promise<{ ok: true;
     return { ok: true, audio, ms: Date.now() - t0 };
   } catch (e: any) {
     return fail('tts', e?.name === 'TimeoutError' ? `timeout ${TIMEOUT_MS} ms` : String(e?.message || e));
+  }
+}
+
+// Streaming version: the first audio bytes arrive while the rest is still being generated, so the
+// patient hears the answer sooner. Calls onChunk for every piece; resolves when the audio is complete.
+// `abort` stops it (the patient pressed ⏹ / left). The 15 s limit is for the FIRST byte only.
+export async function speakStream(text: string, language: string, onChunk: (b: Buffer) => void, abort: AbortSignal):
+  Promise<{ ok: true; firstByteMs: number; ms: number } | VoiceFail> {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  const clean = speakableText(text);
+  if (!clean) return { ok: false, reason: 'empty' };
+  const t0 = Date.now();
+  const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  abort.addEventListener('abort', onAbort);
+  let firstTimer: NodeJS.Timeout | null = setTimeout(() => ctl.abort(new Error(`timeout ${TIMEOUT_MS} ms`)), TIMEOUT_MS);
+  const total = setTimeout(() => ctl.abort(new Error('timeout 60 s')), 60_000);
+  let firstByteMs = 0;
+  try {
+    const r = await ttsCall(clean, language, true, ctl.signal);
+    if (!r.ok || !r.body) return fail('tts-stream', await errorText(r));
+    let bytes = 0;
+    for await (const piece of r.body as any as AsyncIterable<Uint8Array>) {
+      if (!piece.length) continue;
+      if (!bytes) { firstByteMs = Date.now() - t0; if (firstTimer) { clearTimeout(firstTimer); firstTimer = null; } }
+      bytes += piece.length;
+      onChunk(Buffer.from(piece));
+    }
+    if (!bytes) return fail('tts-stream', 'empty audio');
+    voiceStatus.lastOkAt = Date.now();
+    return { ok: true, firstByteMs, ms: Date.now() - t0 };
+  } catch (e: any) {
+    if (abort.aborted) return { ok: false, reason: 'error' };   // the listener left — not an ElevenLabs problem
+    return fail('tts-stream', String(ctl.signal.reason?.message || e?.message || e));
+  } finally {
+    if (firstTimer) clearTimeout(firstTimer);
+    clearTimeout(total);
+    abort.removeEventListener('abort', onAbort);
   }
 }

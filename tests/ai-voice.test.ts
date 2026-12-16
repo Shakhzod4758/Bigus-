@@ -157,7 +157,8 @@ test('the system prompt: rules always; VOICE MODE (short answer) only for spoken
   assert.match(spoken.system, /VOICE MODE/);
   assert.match(spoken.system, /at most 250 characters/);
   assert.match(spoken.system, /never guess/);
-  assert.equal(spoken.max_tokens, 400);
+  assert.equal(spoken.max_tokens, typed.max_tokens, 'voice has the same max_tokens (thinking must not eat the answer)');
+  assert.ok(spoken.max_tokens >= 2000);
 });
 
 // ---------------------------------------------------------------- voice
@@ -325,4 +326,41 @@ test('🔊 replay: /speak/start gives a ticket (signed-in patient only, counts i
   assert.deepEqual(codes, [200, 200, 429], 'limit 4 a day in this test server');
   const off1 = await patient(callOff, 'Ovozsiz2');
   assert.deepEqual((await callOff('POST', '/api/ai/speak/start', off1.token, { text: 'x' })).body, { ok: false, reason: 'voice-off' });
+});
+
+// ---------------------------------------------------------------- the model gives no usable text
+const setMode = (m: any) => fetch(`${mocks.url}/__mode`, { method: 'POST', body: JSON.stringify(m) });
+
+test('max_tokens with NO text (all thinking): retried once, and never an "error" for the patient', async () => {
+  const P = await patient(call, 'Bosh');
+  const n0 = mocks.log.claude.length;
+  await setMode({ claudeEmpty: 1 });                       // first call empty, the retry answers
+  const r1 = await say(P.token, 'Bu dorini ovqatdan oldin ichamanmi?', true);
+  assert.equal(r1.body.ok, true);
+  assert.equal(r1.body.text, 'Salom! Sizga qanday yordam bera olaman?');
+  assert.equal(mocks.log.claude.length - n0, 2, 'one retry');
+  assert.ok(r1.body.speakUrl, 'and it is read aloud');
+
+  await setMode({ claudeEmpty: 5 });                       // empty twice -> a clear answer, not an error
+  try {
+    const r2 = await say(P.token, 'Boshim aylanyapti, shifokorga ayt', true);
+    assert.equal(r2.status, 200);
+    assert.equal(r2.body.ok, true);
+    assert.match(r2.body.text, /javob tayyorlay olmadim/);
+    assert.notEqual(r2.body.reason, 'error');
+  } finally { await setMode({ claudeEmpty: 0 }); }
+  assert.match(srv.log(), /\[ai\] chat:.*empty answer, stop_reason=max_tokens, blocks=thinking \(voice=true\)/, 'logged, not lost silently');
+});
+
+test('max_tokens WITH text: cut at the last full sentence (no "Metforminning nojo\'"); refusal: a polite answer + log', async () => {
+  const P = await patient(call, 'Kesik');
+  await setMode({ claudeCut: 1 });
+  const r = await say(P.token, 'Bu dorini ovqatdan oldin ichamanmi?', true);
+  assert.equal(r.body.text, "Ovqatdan keyin ichgan ma'qul.");
+  await setMode({ claudeRefusal: 1 });
+  const f = await say(P.token, 'Nimadir', false);
+  assert.equal(f.body.ok, true);
+  assert.match(f.body.text, /javob bera olmayman/);
+  assert.match(srv.log(), /\[ai\] chat:.*refusal \(voice=false\)/);
+  await setMode({ claudeRefusal: 0, claudeCut: 0 });
 });

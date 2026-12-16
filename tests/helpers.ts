@@ -10,6 +10,7 @@ export const ADMIN = { email: 'admin@test.uz', password: 'Admin-12345' };
 
 export interface TestServer {
   base: string;
+  log: () => string;
   dir: string;
   db: () => DatabaseSync;          // direct access, e.g. to move a code's expiry into the past
   stop: () => Promise<void>;
@@ -40,6 +41,7 @@ export async function startServer(extraEnv: Record<string, string> = {}): Promis
   let handle: DatabaseSync | null = null;
   return {
     base, dir,
+    log: () => log,
     db: () => (handle ??= new DatabaseSync(path.join(dir, 'bigus.db'))),
     stop: async () => {
       handle?.close();

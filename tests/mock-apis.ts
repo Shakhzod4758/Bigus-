@@ -28,6 +28,10 @@ export function startMocks(port = 0): Promise<{ url: string; close: () => Promis
   const text = (t: string) => msg([{ type: 'text', text: t }], 'end_turn');
 
   function claude(body: any) {
+    // test switches: the next N answers are "all thinking, no text" / cut by max_tokens / a refusal
+    if (mode.claudeEmpty > 0) { mode.claudeEmpty--; return msg([{ type: 'thinking', thinking: 'Bemor so‘radi…', signature: 'sig' }], 'max_tokens'); }
+    if (mode.claudeCut > 0) { mode.claudeCut--; return msg([{ type: 'text', text: "Ovqatdan keyin ichgan ma'qul. Metforminning nojo'" }], 'max_tokens'); }
+    if (mode.claudeRefusal > 0) { mode.claudeRefusal--; return msg([], 'refusal'); }
     const last = body.messages[body.messages.length - 1];
     if (Array.isArray(last.content) && last.content[0]?.type === 'tool_result') {
       const r = JSON.parse(last.content[0].content || '{}');
@@ -57,7 +61,7 @@ export function startMocks(port = 0): Promise<{ url: string; close: () => Promis
     const body = await read(req);
     if (url.pathname === '/__mode') { Object.assign(mode, JSON.parse(body.toString() || '{}')); return json(res, 200, mode); }
     if (url.pathname === '/__log') return json(res, 200, log);
-    if (url.pathname === '/__reset') { log.claude.length = 0; log.stt.length = 0; log.tts.length = 0; Object.assign(mode, { stt: 'ok', tts: 'ok', sttText: 'Amlodipin dorimni ichdim' }); return json(res, 200, { ok: true }); }
+    if (url.pathname === '/__reset') { log.claude.length = 0; log.stt.length = 0; log.tts.length = 0; Object.assign(mode, { stt: 'ok', tts: 'ok', sttText: 'Amlodipin dorimni ichdim', claudeEmpty: 0, claudeCut: 0, claudeRefusal: 0 }); return json(res, 200, { ok: true }); }
 
     if (url.pathname === '/v1/messages' && req.method === 'POST') {
       const b = JSON.parse(body.toString());

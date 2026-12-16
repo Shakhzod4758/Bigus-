@@ -153,6 +153,25 @@ export async function healthTip(medNames: string[], language: string): Promise<s
   }
 }
 
+const MAX_TOKENS = 2048;
+
+// A reply cut by max_tokens: keep it up to the last full sentence ("Metforminning nojo'" -> drop the stub).
+export function toLastSentence(text: string): string {
+  const t = text.trim();
+  let end = -1;
+  for (const m of t.matchAll(/[.!?…](?=\s|$)/g)) end = m.index! + 1;
+  return end >= 20 ? t.slice(0, end) : t.replace(/\s+\S*$/, '') + '…';
+}
+
+// Said instead of an error when the model gives no usable text (logged above).
+const FALLBACK: Record<string, Record<'empty' | 'refusal', string>> = {
+  uz: { empty: "Kechirasiz, javob tayyorlay olmadim. Savolingizni yana bir bor, qisqaroq qilib aytasizmi?", refusal: "Bu savolga javob bera olmayman. Davolanish va dorilaringiz haqida so'rasangiz, yordam beraman; boshqa masalada shifokoringiz bilan maslahatlashing." },
+  'uz-cyrl': { empty: "Кечирасиз, жавоб тайёрлай олмадим. Саволингизни яна бир бор, қисқароқ қилиб айтасизми?", refusal: "Бу саволга жавоб бера олмайман. Даволаниш ва дориларингиз ҳақида сўрасангиз, ёрдам бераман; бошқа масалада шифокорингиз билан маслаҳатлашинг." },
+  ru: { empty: "Извините, не получилось подготовить ответ. Повторите, пожалуйста, вопрос покороче.", refusal: "На этот вопрос я ответить не могу. С лечением и лекарствами помогу; по другим вопросам посоветуйтесь с врачом." },
+  en: { empty: "Sorry, I couldn't prepare an answer. Could you ask again, a bit shorter?", refusal: "I can't answer that. I can help with your treatment and medicines; for anything else please ask your doctor." },
+};
+const fallback = (language: string, kind: 'empty' | 'refusal') => (FALLBACK[language] || FALLBACK.uz)[kind];
+
 export async function chat(history: { role: 'user' | 'model'; text: string }[], message: string, language: string, patientContext: string, tools: ToolHandlers = {}, opts: { voice?: boolean } = {}):
   Promise<{ ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' }> {
   if (!client) return { ok: false, reason: 'not-configured' };
@@ -164,34 +183,47 @@ export async function chat(history: { role: 'user' | 'model'; text: string }[], 
   ];
   try {
     // Manual tool loop: the model may look medicines up before it answers (at most 4 rounds).
+    // max_tokens is the SAME for voice: the model may think first, and a small limit used up by
+    // thinking leaves no text at all. The length of a spoken answer is set by the prompt instead.
+    let retried = false;
     for (let round = 0; round < 4; round++) {
       const r = await client.messages.create({
         model: MODEL,
-        max_tokens: opts.voice ? 400 : 2048,
+        max_tokens: MAX_TOKENS,
         output_config: { effort: 'low' },
         system: systemPrompt(patientContext, language, opts.voice),
         tools: TOOLS,
         messages,
       });
       markOk();
-      if (r.stop_reason === 'refusal') return { ok: false, reason: 'error' };
-      const uses = r.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
-      if (r.stop_reason !== 'tool_use' || !uses.length) {
-        const text = textOf(r);
-        return text ? { ok: true, text } : { ok: false, reason: 'error' };
+      if (r.stop_reason === 'refusal') {
+        logError('chat', new Error(`refusal (voice=${!!opts.voice}): ${message.slice(0, 80)}`));
+        return { ok: true, text: fallback(language, 'refusal') };
       }
-      messages.push({ role: 'assistant', content: r.content });
-      messages.push({
-        role: 'user',
-        content: uses.map(u => {
-          let out: unknown;
-          try { out = tools[u.name] ? tools[u.name](u.input) : { error: `unknown tool ${u.name}` }; }
-          catch { out = { error: 'lookup failed' }; }
-          return { type: 'tool_result' as const, tool_use_id: u.id, content: JSON.stringify(out).slice(0, 8000) };
-        }),
-      });
+      const uses = r.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+      if (r.stop_reason === 'tool_use' && uses.length) {
+        messages.push({ role: 'assistant', content: r.content });
+        messages.push({
+          role: 'user',
+          content: uses.map(u => {
+            let out: unknown;
+            try { out = tools[u.name] ? tools[u.name](u.input) : { error: `unknown tool ${u.name}` }; }
+            catch { out = { error: 'lookup failed' }; }
+            return { type: 'tool_result' as const, tool_use_id: u.id, content: JSON.stringify(out).slice(0, 8000) };
+          }),
+        });
+        continue;
+      }
+      const text = textOf(r);
+      if (text) return { ok: true, text: r.stop_reason === 'max_tokens' ? toLastSentence(text) : text };
+      // no text at all (e.g. the whole limit went to thinking): log it, try once more
+      logError('chat', new Error(`empty answer, stop_reason=${r.stop_reason}, blocks=${r.content.map(c => c.type).join(',') || 'none'} (voice=${!!opts.voice})`));
+      if (retried) return { ok: true, text: fallback(language, 'empty') };
+      retried = true;
+      round--;
     }
-    return { ok: false, reason: 'error' };
+    logError('chat', new Error('tool loop: no answer after 4 rounds'));
+    return { ok: true, text: fallback(language, 'empty') };
   } catch (e) {
     logError('chat', e);
     return { ok: false, reason: 'error' };

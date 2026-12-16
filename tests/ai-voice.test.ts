@@ -155,8 +155,9 @@ test('the system prompt: rules always; VOICE MODE (short answer) only for spoken
   await say(A.token, 'Salom', true);
   const spoken = mocks.log.claude.at(-1);
   assert.match(spoken.system, /VOICE MODE/);
-  assert.match(spoken.system, /600 characters/);
-  assert.equal(spoken.max_tokens, 700);
+  assert.match(spoken.system, /at most 250 characters/);
+  assert.match(spoken.system, /never guess/);
+  assert.equal(spoken.max_tokens, 400);
 });
 
 // ---------------------------------------------------------------- voice
@@ -223,4 +224,89 @@ test('voice only for a signed-in patient; daily limit per patient -> 429', async
 test('the AI-marked doses show apart in the history (🎤 voice / 💬 chat)', async () => {
   const methods = (await call('GET', '/api/me', A.token)).body.meds.find((m: any) => m.id === amlo).history.map((h: any) => h.method);
   assert.deepEqual(methods, ['chat', 'voice']);
+});
+
+// ---------------------------------------------------------------- answering the question (not the medicine list)
+// The real model's behaviour is checked on the server by `npm run voice:check` (it flags answers that
+// list the medicines); here we check what the server tells the model and how proposals flow.
+test('the prompt puts "answer the actual question" first and the patient data only as a reference', async () => {
+  await say(A.token, "Boshim og'riyapti");
+  const sys: string = mocks.log.claude.at(-1).system;
+  const first = sys.indexOf('FIRST RULE'), data = sys.indexOf('<patient_data>');
+  assert.ok(first > 0 && first < sys.indexOf('ALLOWED topics'), 'the first rule comes before everything else');
+  assert.match(sys, /Do NOT list the patient's medicines/);
+  assert.match(sys, /Greetings, "rahmat", "qalaysiz".*No medicine list/s);
+  assert.match(sys, /Kechirasiz, yaxshi eshitmadim, yana bir bor aytasizmi\?/);
+  assert.match(sys, /SYMPTOMS[\s\S]*clarifying questions[\s\S]*nojo'ya ta'siri[\s\S]*message_doctor/);
+  assert.match(sys, /Never suggest a new medicine, a dose change or stopping a medicine/);
+  assert.ok(data > first, 'patient data at the end');
+  assert.match(sys, /PATIENT DATA — reference only\. Use a fact from it only when the question needs it/);
+  assert.match(sys.slice(data), /<\/patient_data>/);
+  assert.doesNotMatch(sys, /already due and NOT marked/, 'no alarm wording that pulls every answer to the doses');
+});
+
+test('a symptom that may be a side effect: the doctor is OFFERED, nothing is sent before "Ha"', async () => {
+  const before = (await call('GET', '/api/admin/reports', admin)).body.length;
+  const r = await say(B.token, "Oyog'im shishdi");
+  const card = r.body.cards.find((c: any) => c.type === 'confirm');
+  assert.ok(card && card.kind === 'message_doctor', 'an offer to tell the doctor');
+  assert.match(card.text, /Amlodipin/);
+  assert.equal((await call('GET', '/api/admin/reports', admin)).body.length, before, 'nothing sent yet');
+  assert.ok(!r.body.cards.some((c: any) => c.type === 'emergency'), 'swollen legs alone is not a 103 case');
+});
+
+// ---------------------------------------------------------------- streaming the spoken answer
+test('spoken question: the answer comes with a ready speakUrl; the audio streams (first bytes before the end)', async () => {
+  const P = await patient(call, 'Oqimov');
+  const r = await say(P.token, 'Assalomu alaykum', true);
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.body.speakUrl, /^\/api\/ai\/speak\/stream\/[\w-]{20,}$/);
+  assert.equal((await say(P.token, 'Assalomu alaykum')).body.speakUrl, undefined, 'typed questions are not read aloud');
+
+  const n0 = mocks.log.tts.length;
+  const t0 = performance.now();
+  const res = await fetch(srv.base + r.body.speakUrl);   // no Authorization: an <audio> element can't send it
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'audio/mpeg');
+  const reader = res.body!.getReader();
+  const parts: Uint8Array[] = []; let firstAt = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; if (!firstAt) firstAt = performance.now() - t0; parts.push(value); }
+  const total = performance.now() - t0;
+  const bytes = Buffer.concat(parts);
+  assert.ok(bytes.length > 1000, 'real audio');
+  assert.ok(total - firstAt > 300, `first bytes ${Math.round(firstAt)} ms, all ${Math.round(total)} ms — streamed, not buffered`);
+  assert.equal(mocks.log.tts.length, n0 + 1);
+  assert.equal(mocks.log.tts.at(-1)!.stream, true);
+
+  // iPhone Safari asks again with a byte range: served from memory, no second generation (no extra credit)
+  const rg = await fetch(srv.base + r.body.speakUrl, { headers: { Range: 'bytes=0-1' } });
+  assert.equal(rg.status, 206);
+  assert.equal(rg.headers.get('content-range'), `bytes 0-1/${bytes.length}`);
+  assert.equal(Buffer.from(await rg.arrayBuffer()).length, 2);
+  const again = await fetch(srv.base + r.body.speakUrl);
+  assert.equal(Buffer.from(await again.arrayBuffer()).length, bytes.length);
+  assert.equal(mocks.log.tts.length, n0 + 1, 'still one generation');
+
+  assert.equal((await fetch(srv.base + '/api/ai/speak/stream/not-a-real-ticket-123456')).status, 404);
+});
+
+test('🔊 replay: /speak/start gives a ticket (signed-in patient only, counts in the daily limit); ElevenLabs down -> 502, no crash', async () => {
+  assert.equal((await fetch(`${srv.base}/api/ai/speak/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"text":"x"}' })).status, 401);
+  const P = await patient(call, 'Tinglov');
+  const s = await call('POST', '/api/ai/speak/start', P.token, { text: 'Salom 😊', language: 'uz' });
+  assert.equal(s.body.ok, true);
+  await fetch(srv.base + s.body.url).then(r => r.arrayBuffer());
+  assert.equal(mocks.log.tts.at(-1)!.body.text, 'Salom');
+  await fetch(`${mocks.url}/__mode`, { method: 'POST', body: JSON.stringify({ tts: 'fail' }) });
+  try {
+    const f = await call('POST', '/api/ai/speak/start', P.token, { text: 'Salom' });
+    const res = await fetch(srv.base + f.body.url);
+    assert.equal(res.status, 502);
+    assert.equal((await call('GET', '/api/health')).status, 200, 'server alive');
+  } finally { await fetch(`${mocks.url}/__mode`, { method: 'POST', body: JSON.stringify({ tts: 'ok' }) }); }
+  const codes: number[] = [];
+  for (let i = 0; i < 3; i++) codes.push((await call('POST', '/api/ai/speak/start', P.token, { text: 'x' })).status);
+  assert.deepEqual(codes, [200, 200, 429], 'limit 4 a day in this test server');
+  const off1 = await patient(callOff, 'Ovozsiz2');
+  assert.deepEqual((await callOff('POST', '/api/ai/speak/start', off1.token, { text: 'x' })).body, { ok: false, reason: 'voice-off' });
 });

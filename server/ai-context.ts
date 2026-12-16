@@ -30,7 +30,7 @@ export function patientContext(patientId: string): string {
       const taken = takenOn(m, idx);
       const due = m.scheduledTimes.filter((t: string) => t <= hhmm).length;
       const next = m.scheduledTimes.find((t: string) => t > hhmm);
-      parts.push(`today taken ${taken} of ${ppd}${taken < due ? ` (${due - taken} dose(s) already due and NOT marked)` : ''}${next && taken < ppd ? `, next at ${next}` : ''}`);
+      parts.push(`today taken ${taken} of ${ppd}${taken < due ? `; not marked yet: ${due - taken}` : ''}${next && taken < ppd ? `, next at ${next}` : ''}`);
       const daysLeft = Math.floor(m.remainingPills / Math.max(1, ppd));
       parts.push(`pills left ${m.remainingPills} (~${daysLeft} day(s))`);
       const rate = computeAdherence([m]).rate;

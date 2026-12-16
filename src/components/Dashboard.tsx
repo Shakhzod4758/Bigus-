@@ -87,6 +87,10 @@ import VideoLessons from './VideoLessons';
 import Shop from './Shop';
 import Landing from './Landing';
 import NudgeBanner from './care/NudgeBanner';
+import ChatComposer from './ai/ChatComposer';
+import ChatCards from './ai/ChatCards';
+import { useVoiceChat } from './ai/useVoiceChat';
+import { Volume2 } from 'lucide-react';
 // "Mening yaqinlarim" (Yaqinlar nazorati) — loaded only when opened (it brings the QR library).
 const FamilyModal = lazyWithReload(() => import('./care/FamilyModal'));
 
@@ -121,6 +125,8 @@ export default function Dashboard() {
     setMeds((me?.meds || []).filter((m: any) => m.status !== 'stopped'));
   }, [me?.meds]);
   const aiEnabled = !!me?.features?.ai;
+  // BIGUS AI voice (ElevenLabs on the server): without its key the mic button is simply not shown.
+  const voiceEnabled = aiEnabled && !!(me?.features as any)?.voice;
   const [stats, setStats] = useState<UserStats>(EMPTY_STATS);
   const [healthTips, setHealthTips] = useState<any[]>(DEFAULT_HEALTH_TIPS);
   const [isGeneratingTip, setIsGeneratingTip] = useState(false);
@@ -494,12 +500,14 @@ export default function Dashboard() {
     }
   };
 
-  const handleSendMessage = async (preset?: string) => {
+  // Typed (voice=false) or spoken (voice=true) question to BIGUS AI. Resolves with the answer text
+  // (read aloud by useVoiceChat for spoken questions only).
+  const handleSendMessage = async (preset?: string, opts: { voice?: boolean } = {}): Promise<string | null> => {
     const text = (typeof preset === 'string' ? preset : userInput).trim();
-    if (!text || isTyping) return;
-    const newMsg: ChatMessage = { role: 'user', content: text, timestamp: Date.now() };
+    if (!text || isTyping) return null;
+    const newMsg: ChatMessage = { role: 'user', content: text, timestamp: Date.now(), voice: !!opts.voice };
     setMessages(prev => [...prev, newMsg]);
-    setUserInput('');
+    if (typeof preset !== 'string') setUserInput('');
     setIsTyping(true);
 
     // Error notices are not real answers; the greeting is ours, not the model's.
@@ -508,12 +516,59 @@ export default function Dashboard() {
       parts: [{ text: m.content }]
     }));
 
-    const result = await chatWithAssistant(history, text, language);
+    const result = await chatWithAssistant(history, text, language, !!opts.voice);
     const ok = 'text' in result;
     const reply = ok ? result.text : t((result.reason === 'not-configured' ? 'aiNotConfigured' : 'aiError') as any);
-    setMessages(prev => [...prev, { role: 'assistant', content: reply, timestamp: Date.now(), failed: !ok }]);
+    setMessages(prev => [...prev, { role: 'assistant', content: reply, timestamp: Date.now(), failed: !ok, cards: result.cards || [], voice: !!opts.voice }]);
     setIsTyping(false);
+    // a "ha" may have marked a dose: refresh the plan right away
+    if ((result.cards || []).some((c: any) => c.type === 'done')) refreshMe();
+    return ok ? reply : null;
   };
+
+  // ---- voice + action cards ----
+  const sendRef = useRef(handleSendMessage);
+  sendRef.current = handleSendMessage;
+  const onSpokenText = useCallback((text: string) => sendRef.current(text, { voice: true }), []);
+  const voice = useVoiceChat({ enabled: voiceEnabled, language, onSpokenText });
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+
+  // "Ha" / "Yo'q" under a proposal: the server does the writing (server/ai-actions.ts).
+  const answerAction = async (actionId: string, yes: boolean) => {
+    setActionBusy(actionId);
+    let card: any, text = '';
+    try {
+      const r = await api<{ card: any; text?: string }>(`/api/ai/actions/${actionId}/${yes ? 'confirm' : 'cancel'}`, { body: { language } });
+      card = r.card; text = r.text || '';
+    } catch (e: any) {
+      card = { type: 'cancelled' };
+      text = t(('aiActErr_' + (e?.code || 'not-pending')) as any);
+    }
+    setMessages(prev => {
+      const next = prev.map(m => m.cards?.some((c: any) => c.actionId === actionId)
+        ? { ...m, cards: m.cards!.map((c: any) => c.actionId === actionId ? card : c) } : m);
+      return text ? [...next, { role: 'assistant' as const, content: text, timestamp: Date.now(), local: true }] : next;
+    });
+    setActionBusy(null);
+    if (card?.type === 'done') refreshMe();
+  };
+
+  // Cards + 🔊 under a BIGUS AI message (both chat panels).
+  const renderMessageExtras = (m: ChatMessage, i: number) => (
+    <>
+      {m.role === 'assistant' && m.cards && m.cards.length > 0 && (
+        <ChatCards cards={m.cards} t={t as any} busyId={actionBusy}
+          onConfirm={(id) => answerAction(id, true)} onCancel={(id) => answerAction(id, false)}
+          onOpenMap={(q) => findMedicineInPharmacies(q)} />
+      )}
+      {voiceEnabled && m.role === 'assistant' && !m.failed && m.content && (
+        voice.speakingKey === `m${i}` || (voice.speakingKey === 'last' && i === messages.length - 1)
+          ? <button onClick={voice.stop} className="mt-1.5 ml-1 h-9 px-3 rounded-full bg-violet-600 text-white text-[12px] font-black flex items-center gap-1.5" data-testid="ai-msg-stop">⏹ {t('aiStopSpeaking' as any)}</button>
+          : <button onClick={() => voice.speak(m.content, `m${i}`, true)} aria-label={t('aiListen' as any)} title={t('aiListen' as any)} data-testid="ai-listen"
+              className="mt-1.5 ml-1 h-9 px-3 rounded-full bg-white/70 dark:bg-white/10 border border-black/5 dark:border-white/10 text-zinc-600 dark:text-zinc-200 text-[12px] font-bold flex items-center gap-1.5 hover:text-violet-700"><Volume2 className="w-4 h-4" />{t('aiListen' as any)}</button>
+      )}
+    </>
+  );
 
   if (!currentUser) {
     return (
@@ -1174,8 +1229,9 @@ export default function Dashboard() {
                             ? "bg-gradient-to-br from-blue-500 to-cyan-500 text-white rounded-tr-[8px] shadow-lg shadow-blue-500/20 border border-transparent"
                             : "bg-white/60 dark:bg-white/10 backdrop-blur-md text-zinc-800 dark:text-white border border-white/60 dark:border-white/10 rounded-tl-[8px]"
                         )}>
-                          {m.content}
+                          {m.voice && m.role === 'user' && <span className="mr-1.5" aria-hidden>🎤</span>}{m.content}
                         </div>
+                        {renderMessageExtras(m, i)}
                         <span className="text-[10px] font-semibold text-zinc-500 dark:text-blue-100/50 mt-2 px-2 uppercase tracking-widest">
                           {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
@@ -1201,22 +1257,7 @@ export default function Dashboard() {
                         ))}
                       </div>
                     )}
-                    <div className="relative group max-w-4xl mx-auto shadow-sm rounded-full">
-                      <input
-                        type="text"
-                        value={userInput}
-                        onChange={(e) => setUserInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSendMessage()}
-                        placeholder={t('askBigus')}
-                        className="w-full bg-white dark:bg-white/5 border border-black/5 dark:border-white/10 rounded-full px-6 py-4 pr-16 text-[15px] font-medium focus:outline-none focus:bg-white/80 dark:focus:bg-white/10 text-zinc-900 dark:text-white placeholder-slate-500/60 dark:placeholder-blue-100/40 focus:ring-4 focus:ring-cyan-500/20 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-cyan-500/50"
-                      />
-                      <button
-                        onClick={() => handleSendMessage()}
-                        className="absolute right-2 top-2 bottom-2 w-[40px] h-[40px] bg-gradient-to-br from-blue-500 to-cyan-400 text-white rounded-full flex items-center justify-center hover:scale-105 active:scale-[0.98] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_4px_12px_rgba(56,189,248,0.3)]"
-                      >
-                        <ChevronRight className="w-5 h-5 text-white" strokeWidth={2.5} />
-                      </button>
-                    </div>
+                    <ChatComposer value={userInput} onChange={setUserInput} onSend={() => handleSendMessage()} busy={isTyping} voice={voice} t={t as any} />
                     <p className="max-w-4xl mx-auto mt-2 text-center text-[11px] font-medium text-zinc-400 dark:text-zinc-500">{t('aiDisclaimer' as any)}</p>
                   </div>
                 </motion.div>
@@ -1308,8 +1349,9 @@ export default function Dashboard() {
                         ? "bg-gradient-to-br from-blue-500 to-cyan-500 text-white rounded-tr-[8px] shadow-lg shadow-blue-500/20 border border-transparent"
                         : "bg-white/60 dark:bg-white/10 backdrop-blur-md text-zinc-800 dark:text-white border border-white/60 dark:border-white/10 rounded-tl-[8px]"
                     )}>
-                      {m.content}
+                      {m.voice && m.role === 'user' && <span className="mr-1.5" aria-hidden>🎤</span>}{m.content}
                     </div>
+                    {renderMessageExtras(m, i)}
                     <span className="text-[10px] font-bold text-zinc-500 dark:text-blue-100/50 mt-2 px-2 uppercase tracking-widest">
                       {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
@@ -1325,22 +1367,7 @@ export default function Dashboard() {
               </div>
 
               <div className="p-5 bg-white/50 dark:bg-white/5 backdrop-blur-xl border-t border-white/60 dark:border-white/10 relative z-10">
-                <div className="relative group max-w-4xl mx-auto shadow-sm rounded-[24px]">
-                  <input
-                    type="text"
-                    value={userInput}
-                    onChange={(e) => setUserInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSendMessage()}
-                    placeholder={t('askBigus')}
-                    className="w-full bg-white/60 dark:bg-white/5 border border-white/60 dark:border-white/10 rounded-[24px] px-6 py-4 pr-16 text-[16px] font-medium focus:outline-none focus:bg-white/80 dark:focus:bg-white/10 placeholder-slate-500/60 dark:placeholder-blue-100/40 text-zinc-900 dark:text-white focus:ring-4 focus:ring-cyan-500/20 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-cyan-500/50"
-                  />
-                  <button
-                    onClick={handleSendMessage}
-                    className="absolute right-2 top-2 bottom-2 w-[44px] h-[44px] bg-gradient-to-br from-blue-500 to-cyan-400 text-white rounded-[18px] flex items-center justify-center hover:scale-105 active:scale-[0.98] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-lg shadow-cyan-500/30 border border-transparent dark:border-white/20"
-                  >
-                    <ChevronRight className="w-6 h-6 text-white" strokeWidth={2.5}/>
-                  </button>
-                </div>
+                <ChatComposer value={userInput} onChange={setUserInput} onSend={() => handleSendMessage()} busy={isTyping} voice={voice} t={t as any} compact />
               </div>
             </div>
             )}

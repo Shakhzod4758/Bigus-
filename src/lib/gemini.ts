@@ -2,7 +2,7 @@
 // no longer shipped inside the public JavaScript bundle.
 import { api } from './api';
 
-export type ChatResult = { ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' };
+export type ChatResult = ({ ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' }) & { cards?: any[] };
 
 export async function generateHealthTip(_medNames: string[], language: string): Promise<string | null> {
   try {
@@ -16,11 +16,12 @@ export async function generateHealthTip(_medNames: string[], language: string): 
 export async function chatWithAssistant(
   history: { role: 'user' | 'model'; parts: { text: string }[] }[],
   message: string,
-  language: string
+  language: string,
+  voice = false,
 ): Promise<ChatResult> {
   try {
     return await api<ChatResult>('/api/ai/chat', {
-      body: { message, language, history: history.map(h => ({ role: h.role, text: h.parts[0]?.text || '' })) },
+      body: { message, language, voice, history: history.map(h => ({ role: h.role, text: h.parts[0]?.text || '' })) },
     });
   } catch {
     return { ok: false, reason: 'error' };

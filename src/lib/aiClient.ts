@@ -1,5 +1,5 @@
-// AI requests go through our backend now (server/ai.ts) — the Gemini key is
-// no longer shipped inside the public JavaScript bundle.
+// AI requests go through our backend (server/ai.ts, Claude) — no AI key is ever shipped
+// inside the public JavaScript bundle.
 import { api } from './api';
 
 export type ChatResult = ({ ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' }) & { cards?: any[] };

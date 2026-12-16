@@ -63,7 +63,7 @@ import {
   Bar
 } from 'recharts';
 import { Medication, AdherenceData, ChatMessage, UserStats, HealthTip, VideoLesson, VideoQuizQuestion } from '../types';
-import { chatWithAssistant, generateHealthTip } from '../lib/gemini';
+import { chatWithAssistant, generateHealthTip } from '../lib/aiClient';
 import { pillsPerDay, dayIndexFor, courseDate, takenOn, totalTaken, computeAdherence, computeAdherenceInRange, computeStreak, todaySummary, localDateStr } from '../lib/adherence';
 import { cn, extractYoutubeId, lazyWithReload } from '../lib/utils';
 import { useLanguage } from '../contexts/LanguageContext';

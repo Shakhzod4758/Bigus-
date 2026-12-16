@@ -508,17 +508,16 @@ app.post('/api/auth/staff', wrap((req) => {
 
 const A = express.Router();
 A.use(requireStaff);
-// Demo site: keep the shared demo data intact for the next judge. Pharmacies are blocked
-// because they are a copy of the real map (and their photos live in the real folder).
+// Demo site: anyone gets a doctor/admin session in one click, so everything SHARED stays read-only —
+// staff accounts (no new admins), pharmacies (a copy of the real map; their photos live in the real
+// upload folder), uploads, video lessons, settings, password. What a judge should try still works:
+// prescribing, viewing, answering patients — each visitor works on their own copy of the demo patient.
+const DEMO_SHARED = ['/staff', '/pharmacies', '/upload', '/videos', '/settings', '/password'];
 if (DEMO) A.use((req, res, next) => {
   const m = req.method, p = req.path;
-  const demoEmails = [DEMO_ADMIN.email, DEMO_DOCTOR.email];
-  const staffId = /^\/staff\/([^/]+)$/.exec(p)?.[1];
-  const target = staffId ? db.prepare('SELECT email FROM staff WHERE id = ?').get(staffId) as any : null;
   const baseId = demoBase()?.id;
   const blocked = m !== 'GET' && (
-    p === '/password' || p.startsWith('/settings')
-    || (m === 'DELETE' && target && demoEmails.includes(target.email))
+    DEMO_SHARED.some(x => p === x || p.startsWith(x + '/'))
     || (baseId && (p === `/patients/${baseId}` && m === 'DELETE' || p === `/patients/${baseId}/reset-pin`)));
   if (blocked) return res.status(403).json({ error: 'demo-readonly' });
   next();

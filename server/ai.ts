@@ -5,6 +5,7 @@ import Anthropic from '@anthropic-ai/sdk';
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 export const aiConfigured = Boolean(KEY);
 const MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
+// ANTHROPIC_BASE_URL (read by the SDK) lets the tests point this at a local mock server.
 const client = aiConfigured ? new Anthropic({ apiKey: KEY }) : null;
 
 const LANG: Record<string, string> = {
@@ -13,7 +14,7 @@ const LANG: Record<string, string> = {
 
 // What the assistant may talk about, what it knows about the app, and — fresh for every
 // question — the patient's own treatment data (schedule, today's doses, pills left...).
-function systemPrompt(patientContext: string, language: string) {
+function systemPrompt(patientContext: string, language: string, voice = false) {
   return `You are BIGUS AI, the assistant inside the BIGUS app, which helps patients in Uzbekistan finish the treatment course their doctor prescribed.
 
 ALLOWED topics (answer these):
@@ -41,10 +42,21 @@ APP FACTS (only these):
 - H-Coins: about 50 a day for taking all doses, the daily walk task (gifts on the map), games (up to 100 a day), video lesson quizzes. Spent in the shop at the bottom of "O'yin va do'kon" on real rewards the clinic hands over.
 - "Video darslar": short health lessons with quizzes. "Tahlillar": adherence charts.
 
+ACTIONS (tools) — you may DO these for the patient, always only after they confirm:
+- mark_dose: when the patient says they took (or want to mark) a medicine. Use the medicine's id from PATIENT DATA. The tool only PROPOSES; the app shows "Ha / Yo'q" buttons. Then ask one short question like "Lizinopril 09:00 dozasini belgilaymanmi?". NEVER say a dose is marked until the patient confirmed — the app itself reports "✅ Belgilandi". If the patient's words fit two medicines (e.g. "qon bosim dorim" and they have two), ask which one.
+- message_doctor: when the patient asks to tell the doctor something, or reports a symptom the doctor should know. Put the patient's own words, short and clear, in "text"; severity mild/moderate/severe. It only PROPOSES too — ask "Shifokorga yuboraymi?".
+- next_dose: when asked when the next medicine is. Answer from its result.
+- find_medicine: where to buy / price (see TRUTHFULNESS). The app shows the pharmacies as a card with "Xaritada ochish", so name only the best one or two.
+- Never call mark_dose or message_doctor unless the patient asked for it in THIS message.
+
+SAFETY: if the patient describes a danger sign — chest pain, can't breathe, fainting / losing consciousness, seizure, face or throat swelling, coughing or vomiting blood, signs of a stroke — FIRST tell them: "Zudlik bilan 103 ga qo'ng'iroq qiling" (in their language), then offer to tell the doctor (message_doctor, severity "severe"). Never advise changing a dose, stopping a medicine or starting a new one — say "shifokoringiz bilan maslahatlashing".
 SAFETY: never diagnose; never tell the patient to change, stop, double or add a medicine or dose — that is the doctor's decision (for a missed dose give the general rule and say to follow the doctor's instructions). For worrying symptoms advise "Shifokorga xabar"; for severe ones (chest pain, trouble breathing, fainting, severe allergic reaction, symptoms of very high or very low blood sugar) tell them to call 103 now.
 
 STYLE: warm, simple, short — at most 5 sentences or a short list; no long introductions; address the patient by first name now and then. Plain text only, no markdown (no **, #, tables); for a list start lines with "- ". Reply in ${LANG[language] || LANG.uz} unless the patient writes in another language. Uzbek: modern Latin spelling (o‘, g‘, sh, ch) and simple everyday words.
 
+${voice ? `
+VOICE MODE: the patient SPOKE this question and your answer will be read aloud. Answer in 2-3 short sentences, at most 600 characters, no lists, no emoji, no symbols; say times like "soat to'qqizda" or "09:00". The patient's words came from speech recognition and may have small mistakes — understand the meaning.
+` : ''}
 PATIENT DATA (from BIGUS, current):
 ${patientContext}`;
 }
@@ -57,6 +69,31 @@ const TOOLS: Anthropic.Tool[] = [{
     properties: { name: { type: 'string', description: 'Medicine name as the patient wrote it, e.g. "Metformin" or "Метформин", without dose or form.' } },
     required: ['name'],
   },
+}, {
+  name: 'mark_dose',
+  description: "PROPOSES marking one of TODAY's doses of the patient's medicine as taken. Nothing is written until the patient presses \"Ha\" or answers \"ha\". Returns status awaiting_confirmation with the dose time, or an error (already-taken, not-today, course-stopped, ambiguous, not-found) with the patient's medicines.",
+  input_schema: {
+    type: 'object',
+    properties: {
+      medication_id: { type: 'string', description: 'The id of the medicine from PATIENT DATA (preferred).' },
+      medicine: { type: 'string', description: 'Medicine name as the patient said it, if the id is unclear.' },
+    },
+  },
+}, {
+  name: 'message_doctor',
+  description: "PROPOSES sending a message to the patient's doctor (the app's \"Shifokorga xabar\"). Nothing is sent until the patient confirms. Use the patient's own words.",
+  input_schema: {
+    type: 'object',
+    properties: {
+      text: { type: 'string', description: "What to tell the doctor, in the patient's words, 1-3 sentences, in the patient's language." },
+      severity: { type: 'string', enum: ['mild', 'moderate', 'severe'], description: 'mild = minor; moderate = bothersome; severe = danger sign.' },
+    },
+    required: ['text', 'severity'],
+  },
+}, {
+  name: 'next_dose',
+  description: "Returns the patient's next dose(s): today's next medicine and time (and doses already due but not marked), or tomorrow's first ones.",
+  input_schema: { type: 'object', properties: {} },
 }];
 export type ToolHandlers = Record<string, (input: any) => unknown>;
 
@@ -101,7 +138,7 @@ export async function healthTip(medNames: string[], language: string): Promise<s
   }
 }
 
-export async function chat(history: { role: 'user' | 'model'; text: string }[], message: string, language: string, patientContext: string, tools: ToolHandlers = {}):
+export async function chat(history: { role: 'user' | 'model'; text: string }[], message: string, language: string, patientContext: string, tools: ToolHandlers = {}, opts: { voice?: boolean } = {}):
   Promise<{ ok: true; text: string } | { ok: false; reason: 'not-configured' | 'error' }> {
   if (!client) return { ok: false, reason: 'not-configured' };
   const firstUser = history.findIndex(h => h.role === 'user');
@@ -115,9 +152,9 @@ export async function chat(history: { role: 'user' | 'model'; text: string }[], 
     for (let round = 0; round < 4; round++) {
       const r = await client.messages.create({
         model: MODEL,
-        max_tokens: 2048,
+        max_tokens: opts.voice ? 700 : 2048,
         output_config: { effort: 'low' },
-        system: systemPrompt(patientContext, language),
+        system: systemPrompt(patientContext, language, opts.voice),
         tools: TOOLS,
         messages,
       });

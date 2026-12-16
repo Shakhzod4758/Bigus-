@@ -9,7 +9,8 @@ export type Relation = typeof RELATIONS[number];
 // A dose not marked this long after its time counts as missed (and the relative is warned).
 export const MISSED_AFTER_MIN = 60;
 
-export type DoseMethod = 'camera' | 'manual' | 'caregiver';
+export type DoseMethod = 'camera' | 'manual' | 'caregiver' | 'voice' | 'chat';
+export const DOSE_METHODS: DoseMethod[] = ['camera', 'manual', 'caregiver', 'voice', 'chat'];
 export type SlotState =
   | 'taken'     // ✅ marked
   | 'upcoming'  // ⏳ its time hasn't come yet
@@ -61,7 +62,7 @@ export function todaySlots(meds: any[], now: Date = new Date()): DoseSlot[] {
       out.push({
         medId: med.id, medName: med.customName ?? med.name ?? '', dosage: med.dosage || '', time, state,
         takenAt: ev?.timestamp ?? null,
-        method: ev && ['camera', 'manual', 'caregiver'].includes(ev.method) ? ev.method : null,
+        method: ev && DOSE_METHODS.includes(ev.method) ? ev.method : null,
       });
     });
   }

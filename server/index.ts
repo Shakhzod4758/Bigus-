@@ -10,6 +10,9 @@ import {
 } from './auth.ts';
 import { aiConfigured, aiStatus, chat, healthTip } from './ai.ts';
 import { patientContext, findMedicine } from './ai-context.ts';
+import { proposeMarkDose, proposeMessageDoctor, confirmAction, cancelAction, pendingAction, isYes, isNo, nextDoses, type ChatCard, type AskMethod } from './ai-actions.ts';
+import { isEmergency } from './safety.ts';
+import { translations } from '../src/lib/i18n.ts';
 import { startTelegram, telegramConfigured, getBotUsername, linkCodeFor, notifyPatient } from './telegram.ts';
 import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceInRange, computeStreak, todaySummary, localDateStr } from '../src/lib/adherence.ts';
 import { SHOP_ITEMS, REWARD_LIMITS } from '../src/lib/shop.ts';
@@ -368,15 +371,74 @@ function aiRateLimit(id: string, req: express.Request) {
 const medNamesOf = (id: string) => patientMeds(id).filter(m => m.status === 'active').map(m => m.customName);
 
 
+// Server-side translation for the few replies the server writes itself (confirmations).
+const tr = (language: string, key: string) => (translations as any)[key]?.[language] ?? (translations as any)[key]?.uz ?? key;
+const doneText = (card: ChatCard, language: string) => card.type === 'done' && card.kind === 'mark_dose'
+  ? tr(language, 'aiActDoneReply').replace('{med}', card.med).replace('{time}', card.time)
+  : tr(language, 'aiActMsgDoneReply');
+
+// BIGUS AI chat. Typed or spoken (voice: true -> short answer, method 'voice').
+// Answers carry `cards`: proposals waiting for "Ha", results, pharmacies, next dose, and — for
+// red-flag symptoms, whatever the model says, even with AI switched off — "call 103".
 app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   const message = str(req.body.message, 4000);
   if (!message) throw bad('empty');
-  if (!aiConfigured) return { ok: false, reason: 'not-configured' };
+  const language = LANGS.includes(req.body.language) ? req.body.language : 'uz';
+  const voice = req.body.voice === true;
+  const method: AskMethod = voice ? 'voice' : 'chat';
+  const cards: ChatCard[] = [];
+  if (isEmergency(message)) cards.push({ type: 'emergency' });
+
+  // A plain "ha" / "yo'q" to the waiting question is answered here — the model never writes anything.
+  const pending = pendingAction(req.patient.id);
+  if (pending && (isYes(message) || isNo(message))) {
+    if (isNo(message)) {
+      cards.push(cancelAction(req.patient.id, pending.id));
+      return { ok: true, text: tr(language, 'aiActCancelledReply'), cards, confirmedId: pending.id };
+    }
+    try {
+      const card = confirmAction(req.patient.id, pending.id);
+      cards.push(card);
+      return { ok: true, text: doneText(card, language), cards, confirmedId: pending.id };
+    } catch (e) {
+      if (e instanceof HttpError) return { ok: true, text: tr(language, 'aiActErr_' + e.code), cards, confirmedId: pending.id };
+      throw e;
+    }
+  }
+
+  if (!aiConfigured) return { ok: false, reason: 'not-configured', cards };
   aiRateLimit(req.patient.id, req);
   const history = (Array.isArray(req.body.history) ? req.body.history : [])
     .filter((h: any) => h && (h.role === 'user' || h.role === 'model') && typeof h.text === 'string');
-  return chat(history, message, LANGS.includes(req.body.language) ? req.body.language : 'uz', patientContext(req.patient.id), { find_medicine: (i: any) => findMedicine(i?.name) });
+  const pid = req.patient.id;
+  const tools = {
+    find_medicine: (i: any) => {
+      const r: any = findMedicine(i?.name);
+      if (r.found) cards.push({
+        type: 'pharmacies', query: String(i?.name || '').slice(0, 60), total: r.totalPharmacies,
+        items: r.products.slice(0, 3).map((x: any) => ({ name: x.name, priceUZS: x.priceUZS ?? null, inStock: !!x.inStock, where: x.examples[0] || '' })),
+      });
+      return r;
+    },
+    mark_dose: (i: any) => { const r = proposeMarkDose(pid, i, method); if (r.card) cards.push(r.card); return r.result; },
+    message_doctor: (i: any) => { const r = proposeMessageDoctor(pid, i, method); if (r.card) cards.push(r.card); return r.result; },
+    next_dose: () => { const c = nextDoses(pid); cards.push(c); return c; },
+  };
+  const r = await chat(history, message, language, patientContext(pid), tools, { voice });
+  // Only the newest proposal is live (a new one cancels the older); show one card of each other kind.
+  const lastConfirm = [...cards].reverse().find(c => c.type === 'confirm');
+  const shown = cards.filter((c, k) => c.type === 'confirm' ? c === lastConfirm : cards.findIndex(x => x.type === c.type) === k);
+  return { ...r, cards: shown };
 }));
+
+// The "Ha" / "Yo'q" buttons under a proposal.
+app.post('/api/ai/actions/:id/confirm', requirePatient, wrap((req) => {
+  limit(req, 'ai-action', 60, 3600_000);
+  const language = LANGS.includes(req.body?.language) ? req.body.language : 'uz';
+  const card = confirmAction(req.patient.id, req.params.id);
+  return { card, text: doneText(card, language) };
+}));
+app.post('/api/ai/actions/:id/cancel', requirePatient, wrap((req) => ({ card: cancelAction(req.patient.id, req.params.id) })));
 
 app.post('/api/ai/tip', requirePatient, wrap(async (req) => {
   if (!aiConfigured) return { tip: null };

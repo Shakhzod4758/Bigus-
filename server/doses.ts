@@ -1,6 +1,7 @@
 // Marking a dose — one rule set for every way a dose gets recorded:
 //   'camera' / 'manual' — the patient (POST /api/doses)
 //   'caregiver'         — a relative: "Dorini o'zim berdim" (POST /api/care/patients/:id/doses)
+//   'voice' / 'chat'    — the patient asked BIGUS AI by voice / in writing, then confirmed (server/ai-actions.ts)
 // The server checks it is TODAY's dose of an active course (only rehearsal accounts may pick
 // another day) and that the day is not full yet. Coins are only for the patient's own doses:
 // a dose a relative gave counts for adherence, but earns no H-Coins.
@@ -8,7 +9,7 @@ import { db, now, tx, medToApi } from './db.ts';
 import { HttpError, bad } from './http.ts';
 import { pillsPerDay, dayIndexFor, takenOn, computeStreak } from '../src/lib/adherence.ts';
 
-export type DoseMethod = 'camera' | 'manual' | 'caregiver';
+export type DoseMethod = 'camera' | 'manual' | 'caregiver' | 'voice' | 'chat';
 
 const medsOf = (patientId: string) =>
   (db.prepare('SELECT * FROM medications WHERE patient_id = ? ORDER BY created_at').all(patientId) as any[]).map(medToApi);

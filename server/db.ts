@@ -233,6 +233,23 @@ CREATE TABLE IF NOT EXISTS care_invites (
 );
 `);
 
+// BIGUS AI actions ("mark this dose", "tell the doctor") wait here for the PATIENT's confirmation:
+// the model can only propose; the server writes only after the "Ha" button or a "ha" reply.
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_actions (
+  id TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                 -- mark_dose | message_doctor
+  payload TEXT NOT NULL,              -- JSON
+  method TEXT NOT NULL,               -- voice | chat (how the patient asked)
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending | done | cancelled | failed
+  result TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_actions_patient ON ai_actions(patient_id, created_at);
+`);
+
 // Columns added after the first release — add them to older databases.
 function addColumn(table: string, column: string, def: string) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as any[];

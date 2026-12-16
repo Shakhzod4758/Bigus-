@@ -539,7 +539,7 @@ export default function Dashboard() {
     let card: any, text = '';
     try {
       const r = await api<{ card: any; text?: string }>(`/api/ai/actions/${actionId}/${yes ? 'confirm' : 'cancel'}`, { body: { language } });
-      card = r.card; text = r.text || '';
+      card = r.card;   // the ✅ / 📨 card itself is the answer — no extra text message
     } catch (e: any) {
       card = { type: 'cancelled' };
       text = t(('aiActErr_' + (e?.code || 'not-pending')) as any);

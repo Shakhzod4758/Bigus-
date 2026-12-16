@@ -24,6 +24,7 @@ export default function ChatComposer({ value, onChange, onSend, busy, voice, t, 
     try { if (!localStorage.getItem(HINT_KEY)) setHint(true); } catch { /* private mode */ }
   }, [voice.enabled]);
   const closeHint = () => { setHint(false); try { localStorage.setItem(HINT_KEY, '1'); } catch { /* */ } };
+  useEffect(() => { if (hint && (voice.phase !== 'idle' || busy)) closeHint(); }, [voice.phase, busy]);   // used once -> learned
 
   const p = voice.phase;
   const recording = p === 'recording';
@@ -46,10 +47,12 @@ export default function ChatComposer({ value, onChange, onSend, busy, voice, t, 
       {recording ? (
         // ---- recording: pulse + timer + cancel + send
         <div className="flex items-center gap-2 rounded-full bg-white dark:bg-white/5 border-2 border-red-400/60 pl-4 pr-1.5 py-1.5" data-testid="ai-recording">
-          <span className="relative flex w-3 h-3"><span className="absolute inset-0 rounded-full bg-red-500 animate-ping" /><span className="relative w-3 h-3 rounded-full bg-red-500" /></span>
-          <span className="font-black text-[15px] text-zinc-900 dark:text-white">{t('aiMicRecording')}</span>
-          <span className="font-mono font-bold text-[14px] text-red-600 tabular-nums">{mmss(voice.seconds)} / 0:30</span>
-          <button onClick={voice.cancel} className="ml-auto h-11 px-3 rounded-full text-[13px] font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10" data-testid="ai-mic-cancel">{t('aiMicCancel')}</button>
+          <span className="relative flex w-3 h-3 shrink-0"><span className="absolute inset-0 rounded-full bg-red-500 animate-ping" /><span className="relative w-3 h-3 rounded-full bg-red-500" /></span>
+          <span className="min-w-0 flex flex-col leading-tight">
+            <span className="font-black text-[15px] text-zinc-900 dark:text-white truncate">{t('aiMicRecording')}</span>
+            <span className="font-mono font-bold text-[13px] text-red-600 tabular-nums whitespace-nowrap">{mmss(voice.seconds)} <span className="text-zinc-400">/ 0:30</span></span>
+          </span>
+          <button onClick={voice.cancel} className="ml-auto shrink-0 h-11 px-3 rounded-full text-[13px] font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 whitespace-nowrap" data-testid="ai-mic-cancel">{t('aiMicCancel')}</button>
           <button onClick={voice.toggleMic} aria-label={t('aiMicStop')} data-testid="ai-mic-stop"
             className="relative w-14 h-14 shrink-0 rounded-full bg-red-500 text-white flex items-center justify-center shadow-lg shadow-red-500/40">
             <span className="absolute inset-0 rounded-full bg-red-500" style={{ animation: 'bigusRing 1.4s ease-out infinite' }} />

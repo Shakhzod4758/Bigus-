@@ -12,6 +12,7 @@ import { aiConfigured, aiStatus, chat, healthTip } from './ai.ts';
 import { patientContext, findMedicine } from './ai-context.ts';
 import { proposeMarkDose, proposeMessageDoctor, confirmAction, cancelAction, pendingAction, isYes, isNo, nextDoses, type ChatCard, type AskMethod } from './ai-actions.ts';
 import { isEmergency } from './safety.ts';
+import { voiceConfigured, transcribe, speak } from './voice.ts';
 import { translations } from '../src/lib/i18n.ts';
 import { startTelegram, telegramConfigured, getBotUsername, linkCodeFor, notifyPatient } from './telegram.ts';
 import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceInRange, computeStreak, todaySummary, localDateStr } from '../src/lib/adherence.ts';
@@ -258,7 +259,7 @@ app.get('/api/me', requirePatient, wrap((req) => {
     redemptions: db.prepare('SELECT id, item_id AS itemId, item_name_key AS itemNameKey, price, status, created_at AS createdAt FROM redemptions WHERE patient_id = ? ORDER BY created_at DESC').all(p.id),
     reports: db.prepare('SELECT id, medication_id AS medicationId, text, severity, status, doctor_reply AS doctorReply, created_at AS createdAt, reviewed_at AS reviewedAt FROM reports WHERE patient_id = ? ORDER BY created_at DESC LIMIT 50').all(p.id),
     rewardsToday: rewardsToday(p.id),
-    features: { ai: aiConfigured, telegram: telegramConfigured && !!getBotUsername() },
+    features: { ai: aiConfigured, voice: voiceConfigured, telegram: telegramConfigured && !!getBotUsername() },
   };
 }));
 
@@ -429,6 +430,45 @@ app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   const lastConfirm = [...cards].reverse().find(c => c.type === 'confirm');
   const shown = cards.filter((c, k) => c.type === 'confirm' ? c === lastConfirm : cards.findIndex(x => x.type === c.type) === k);
   return { ...r, cards: shown };
+}));
+
+// ---- Voice (ElevenLabs, server/voice.ts) — protects the paid credit: per patient per day,
+// per IP, and for the whole server per day. Demo copies count like any patient.
+const VOICE_PER_DAY = Number(process.env.VOICE_PER_PATIENT_DAY || 30);
+const voiceUse = new Map<string, number>();
+let voiceDay = '', voiceToday = 0;
+function voiceLimit(req: express.Request, kind: 'stt' | 'tts') {
+  limit(req, 'voice-' + kind, 60, 3600_000);
+  const day = localDateStr();
+  if (day !== voiceDay) { voiceDay = day; voiceToday = 0; voiceUse.clear(); }
+  const k = `${req.patient.id}|${kind}`;
+  const n = voiceUse.get(k) || 0;
+  if (n >= VOICE_PER_DAY || voiceToday >= Number(process.env.VOICE_DAILY_LIMIT || 1500)) throw new HttpError(429, 'voice-limit');
+  voiceUse.set(k, n + 1);
+  voiceToday++;
+}
+
+// Audio from the microphone -> text. Raw body (webm / mp4 / ogg), at most ~3 MB (30 s); never stored.
+app.post('/api/ai/transcribe', requirePatient, express.raw({ type: () => true, limit: '3mb' }), wrap(async (req) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  voiceLimit(req, 'stt');
+  const language = LANGS.includes(String(req.query.language)) ? String(req.query.language) : 'uz';
+  const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  return transcribe(audio, String(req.headers['content-type'] || 'audio/webm'), language);
+}));
+
+// Text -> speech (audio/mpeg). Used for answers to spoken questions and for the 🔊 button.
+app.post('/api/ai/speak', requirePatient, wrap(async (req, res) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  const text = str(req.body.text, 2000);
+  if (!text) throw bad('empty');
+  voiceLimit(req, 'tts');
+  const r = await speak(text, LANGS.includes(req.body.language) ? req.body.language : 'uz');
+  if (!r.ok) return r;
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Voice-Ms', String(r.ms));
+  res.end(r.audio);
 }));
 
 // The "Ha" / "Yo'q" buttons under a proposal.

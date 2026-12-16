@@ -31,7 +31,7 @@ const SLOT_UI: Record<DoseSlot['state'], { emoji: string; cls: string }> = {
   missed: { emoji: '❌', cls: 'bg-red-500/10 text-red-600 dark:text-red-300' },
   skipped: { emoji: '–', cls: 'bg-zinc-500/5 text-zinc-400' },
 };
-const METHOD_EMOJI: Record<string, string> = { camera: '📷', manual: '✋', caregiver: '👪' };
+const METHOD_EMOJI: Record<string, string> = { camera: '📷', manual: '✋', caregiver: '👪', voice: '🎤', chat: '💬' };
 
 export default function CarePatient({ onGone }: { onGone: () => void }) {
   const { tt, language, errText } = useT();

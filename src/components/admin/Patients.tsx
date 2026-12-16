@@ -271,7 +271,9 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
                   const takenEntries = (m.history || []).filter((h: any) => h.action === 'taken' && h.method);
                   const byCamera = takenEntries.filter((h: any) => h.method === 'camera').length;
                   const byCaregiver = takenEntries.filter((h: any) => h.method === 'caregiver').length;
-                  const methodLabel = (h: any) => h?.method === 'camera' ? ' · 📷 kamera bilan' : h?.method === 'manual' ? ' · ✋ qo‘lda' : h?.method === 'caregiver' ? ' · 👪 yaqini berdi' : '';
+                  const byVoice = takenEntries.filter((h: any) => h.method === 'voice').length;
+                  const byChat = takenEntries.filter((h: any) => h.method === 'chat').length;
+                  const methodLabel = (h: any) => h?.method === 'camera' ? ' · 📷 kamera bilan' : h?.method === 'manual' ? ' · ✋ qo‘lda' : h?.method === 'caregiver' ? ' · 👪 yaqini berdi' : h?.method === 'voice' ? ' · 🎤 ovozli AI orqali' : h?.method === 'chat' ? ' · 💬 AI chat orqali' : '';
                   return (
                     <div key={m.id} className={cn('p-4 md:p-5 rounded-2xl border', m.status === 'stopped' ? 'bg-white/[0.02] border-white/5 opacity-70' : 'bg-white/5 border-white/10')}>
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -299,6 +301,7 @@ export function PatientDetail({ id, onBack, onDeleted }: { id: string; onBack: (
                         {!finished && !notStarted && <span>Bugun: {takenOn(m, idx)}/{ppd}</span>}
                         {takenEntries.length > 0 && <span title="Bemor dorini kamera tekshiruvi orqali ichganini tasdiqlagan dozalar">Kamera bilan tasdiqlangan: {byCamera}/{takenEntries.length}</span>}
                         {byCaregiver > 0 && <span className="text-violet-300" title="Yaqinlar nazorati: dozani bemorning yaqini «Ichirdim» deb belgilagan">👪 Yaqini bergan: {byCaregiver}</span>}
+                        {(byVoice > 0 || byChat > 0) && <span className="text-sky-300" title="Bemor BIGUS AI ga aytib, keyin tasdiqlagan dozalar">🎤 Ovoz: {byVoice} · 💬 Chat: {byChat}</span>}
                         <span>Oxirgi qabul: {lastTaken ? fmtDateTime(lastTaken.timestamp) + methodLabel(lastTaken) : '—'}</span>
                       </div>
                       <div className="flex flex-wrap gap-2 mt-4">

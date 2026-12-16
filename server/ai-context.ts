@@ -25,12 +25,12 @@ export function patientContext(patientId: string): string {
   for (const m of meds) {
     const idx = dayIndexFor(m), ppd = pillsPerDay(m);
     const state = m.status === 'stopped' ? 'STOPPED by the doctor' : idx < 0 ? `starts on ${m.startDate}` : idx >= m.durationDays ? 'course finished' : `day ${idx + 1} of ${m.durationDays}`;
-    const parts = [`- ${m.customName}${m.dosage ? ` ${m.dosage}` : ''}: ${FREQ_UZ[m.frequencyKey] || m.frequencyKey} at ${m.scheduledTimes.join(', ') || '—'}; ${state}`];
+    const parts = [`- ${m.customName}${m.dosage ? ` ${m.dosage}` : ''} [id: ${m.id}]: ${FREQ_UZ[m.frequencyKey] || m.frequencyKey} at ${m.scheduledTimes.join(', ') || '—'}; ${state}`];
     if (m.status === 'active' && idx >= 0 && idx < m.durationDays) {
       const taken = takenOn(m, idx);
       const due = m.scheduledTimes.filter((t: string) => t <= hhmm).length;
       const next = m.scheduledTimes.find((t: string) => t > hhmm);
-      parts.push(`today taken ${taken} of ${ppd}${taken < due ? ` (${due - taken} dose(s) already due and NOT marked)` : ''}${next && taken < ppd ? `, next at ${next}` : ''}`);
+      parts.push(`today taken ${taken} of ${ppd}${taken < due ? `; not marked yet: ${due - taken}` : ''}${next && taken < ppd ? `, next at ${next}` : ''}`);
       const daysLeft = Math.floor(m.remainingPills / Math.max(1, ppd));
       parts.push(`pills left ${m.remainingPills} (~${daysLeft} day(s))`);
       const rate = computeAdherence([m]).rate;

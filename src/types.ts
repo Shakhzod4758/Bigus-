@@ -54,6 +54,9 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   failed?: boolean;   // an error notice, not a real answer — never sent back to the AI
+  cards?: any[];      // BIGUS AI action / result cards (server/ai-actions.ts ChatCard)
+  voice?: boolean;    // the question was spoken (its answer was read aloud)
+  local?: boolean;    // written by the app itself (e.g. "✅ Belgilandi"), not by the model
 }
 
 export interface NewsPost {

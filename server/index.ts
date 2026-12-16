@@ -10,6 +10,11 @@ import {
 } from './auth.ts';
 import { aiConfigured, aiStatus, chat, healthTip } from './ai.ts';
 import { patientContext, findMedicine } from './ai-context.ts';
+import { proposeMarkDose, proposeMessageDoctor, confirmAction, cancelAction, pendingAction, isYes, isNo, nextDoses, type ChatCard, type AskMethod } from './ai-actions.ts';
+import { isEmergency } from './safety.ts';
+import { voiceConfigured, transcribe, speak } from './voice.ts';
+import { createSpeechTicket, handleSpeechStream } from './speech-stream.ts';
+import { translations } from '../src/lib/i18n.ts';
 import { startTelegram, telegramConfigured, getBotUsername, linkCodeFor, notifyPatient } from './telegram.ts';
 import { pillsPerDay, dayIndexFor, takenOn, computeAdherence, computeAdherenceInRange, computeStreak, todaySummary, localDateStr } from '../src/lib/adherence.ts';
 import { SHOP_ITEMS, REWARD_LIMITS } from '../src/lib/shop.ts';
@@ -255,7 +260,7 @@ app.get('/api/me', requirePatient, wrap((req) => {
     redemptions: db.prepare('SELECT id, item_id AS itemId, item_name_key AS itemNameKey, price, status, created_at AS createdAt FROM redemptions WHERE patient_id = ? ORDER BY created_at DESC').all(p.id),
     reports: db.prepare('SELECT id, medication_id AS medicationId, text, severity, status, doctor_reply AS doctorReply, created_at AS createdAt, reviewed_at AS reviewedAt FROM reports WHERE patient_id = ? ORDER BY created_at DESC LIMIT 50').all(p.id),
     rewardsToday: rewardsToday(p.id),
-    features: { ai: aiConfigured, telegram: telegramConfigured && !!getBotUsername() },
+    features: { ai: aiConfigured, voice: voiceConfigured, telegram: telegramConfigured && !!getBotUsername() },
   };
 }));
 
@@ -368,15 +373,130 @@ function aiRateLimit(id: string, req: express.Request) {
 const medNamesOf = (id: string) => patientMeds(id).filter(m => m.status === 'active').map(m => m.customName);
 
 
+// Server-side translation for the few replies the server writes itself (confirmations).
+const tr = (language: string, key: string) => (translations as any)[key]?.[language] ?? (translations as any)[key]?.uz ?? key;
+const doneText = (card: ChatCard, language: string) => card.type === 'done' && card.kind === 'mark_dose'
+  ? tr(language, 'aiActDoneReply').replace('{med}', card.med).replace('{time}', card.time)
+  : tr(language, 'aiActMsgDoneReply');
+
+// BIGUS AI chat. Typed or spoken (voice: true -> short answer, method 'voice').
+// Answers carry `cards`: proposals waiting for "Ha", results, pharmacies, next dose, and — for
+// red-flag symptoms, whatever the model says, even with AI switched off — "call 103".
 app.post('/api/ai/chat', requirePatient, wrap(async (req) => {
   const message = str(req.body.message, 4000);
   if (!message) throw bad('empty');
-  if (!aiConfigured) return { ok: false, reason: 'not-configured' };
+  const language = LANGS.includes(req.body.language) ? req.body.language : 'uz';
+  const voice = req.body.voice === true;
+  const method: AskMethod = voice ? 'voice' : 'chat';
+  // A spoken question gets its spoken answer ready at once (saves one round trip): speakUrl.
+  const reply = <T extends { ok?: boolean; text?: string }>(o: T): T & { speakUrl?: string } => {
+    if (!voice || !voiceConfigured || !o.text || o.ok === false) return o;
+    try { voiceLimit(req, 'tts'); } catch { return o; }   // over the limit: the app asks /speak/start and shows why
+    return { ...o, speakUrl: createSpeechTicket(req.patient.id, o.text, language) };
+  };
+  const cards: ChatCard[] = [];
+  if (isEmergency(message)) cards.push({ type: 'emergency' });
+
+  // A plain "ha" / "yo'q" to the waiting question is answered here — the model never writes anything.
+  const pending = pendingAction(req.patient.id);
+  if (pending && (isYes(message) || isNo(message))) {
+    if (isNo(message)) {
+      cards.push(cancelAction(req.patient.id, pending.id));
+      return reply({ ok: true, text: tr(language, 'aiActCancelledReply'), cards, confirmedId: pending.id });
+    }
+    try {
+      const card = confirmAction(req.patient.id, pending.id);
+      cards.push(card);
+      return reply({ ok: true, text: doneText(card, language), cards, confirmedId: pending.id });
+    } catch (e) {
+      if (e instanceof HttpError) return reply({ ok: true, text: tr(language, 'aiActErr_' + e.code), cards, confirmedId: pending.id });
+      throw e;
+    }
+  }
+
+  if (!aiConfigured) return { ok: false, reason: 'not-configured', cards };
   aiRateLimit(req.patient.id, req);
   const history = (Array.isArray(req.body.history) ? req.body.history : [])
     .filter((h: any) => h && (h.role === 'user' || h.role === 'model') && typeof h.text === 'string');
-  return chat(history, message, LANGS.includes(req.body.language) ? req.body.language : 'uz', patientContext(req.patient.id), { find_medicine: (i: any) => findMedicine(i?.name) });
+  const pid = req.patient.id;
+  const tools = {
+    find_medicine: (i: any) => {
+      const r: any = findMedicine(i?.name);
+      if (r.found) cards.push({
+        type: 'pharmacies', query: String(i?.name || '').slice(0, 60), total: r.totalPharmacies,
+        items: r.products.slice(0, 3).map((x: any) => ({ name: x.name, priceUZS: x.priceUZS ?? null, inStock: !!x.inStock, where: x.examples[0] || '' })),
+      });
+      return r;
+    },
+    mark_dose: (i: any) => { const r = proposeMarkDose(pid, i, method); if (r.card) cards.push(r.card); return r.result; },
+    message_doctor: (i: any) => { const r = proposeMessageDoctor(pid, i, method); if (r.card) cards.push(r.card); return r.result; },
+    next_dose: () => { const c = nextDoses(pid); cards.push(c); return c; },
+  };
+  const r = await chat(history, message, language, patientContext(pid), tools, { voice });
+  // Only the newest proposal is live (a new one cancels the older); show one card of each other kind.
+  const lastConfirm = [...cards].reverse().find(c => c.type === 'confirm');
+  const shown = cards.filter((c, k) => c.type === 'confirm' ? c === lastConfirm : cards.findIndex(x => x.type === c.type) === k);
+  return reply({ ...r, cards: shown });
 }));
+
+// ---- Voice (ElevenLabs, server/voice.ts) — protects the paid credit: per patient per day,
+// per IP, and for the whole server per day. Demo copies count like any patient.
+const VOICE_PER_DAY = Number(process.env.VOICE_PER_PATIENT_DAY || 30);
+const voiceUse = new Map<string, number>();
+let voiceDay = '', voiceToday = 0;
+function voiceLimit(req: express.Request, kind: 'stt' | 'tts') {
+  limit(req, 'voice-' + kind, 60, 3600_000);
+  const day = localDateStr();
+  if (day !== voiceDay) { voiceDay = day; voiceToday = 0; voiceUse.clear(); }
+  const k = `${req.patient.id}|${kind}`;
+  const n = voiceUse.get(k) || 0;
+  if (n >= VOICE_PER_DAY || voiceToday >= Number(process.env.VOICE_DAILY_LIMIT || 1500)) throw new HttpError(429, 'voice-limit');
+  voiceUse.set(k, n + 1);
+  voiceToday++;
+}
+
+// Audio from the microphone -> text. Raw body (webm / mp4 / ogg), at most ~3 MB (30 s); never stored.
+app.post('/api/ai/transcribe', requirePatient, express.raw({ type: () => true, limit: '3mb' }), wrap(async (req) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  voiceLimit(req, 'stt');
+  const language = LANGS.includes(String(req.query.language)) ? String(req.query.language) : 'uz';
+  const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  return transcribe(audio, String(req.headers['content-type'] || 'audio/webm'), language);
+}));
+
+// Text -> speech (audio/mpeg). Used for answers to spoken questions and for the 🔊 button.
+app.post('/api/ai/speak', requirePatient, wrap(async (req, res) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  const text = str(req.body.text, 2000);
+  if (!text) throw bad('empty');
+  voiceLimit(req, 'tts');
+  const r = await speak(text, LANGS.includes(req.body.language) ? req.body.language : 'uz');
+  if (!r.ok) return r;
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Voice-Ms', String(r.ms));
+  res.end(r.audio);
+}));
+
+// Streaming text -> speech: a one-off ticket (with the patient's token), then a plain GET that an
+// <audio> element can play while the audio is still being generated (server/speech-stream.ts).
+app.post('/api/ai/speak/start', requirePatient, wrap((req) => {
+  if (!voiceConfigured) return { ok: false, reason: 'voice-off' };
+  const text = str(req.body.text, 2000);
+  if (!text) throw bad('empty');
+  voiceLimit(req, 'tts');
+  return { ok: true, url: createSpeechTicket(req.patient.id, text, LANGS.includes(req.body.language) ? req.body.language : 'uz') };
+}));
+app.get('/api/ai/speak/stream/:id', (req, res) => handleSpeechStream(req, res));
+
+// The "Ha" / "Yo'q" buttons under a proposal.
+app.post('/api/ai/actions/:id/confirm', requirePatient, wrap((req) => {
+  limit(req, 'ai-action', 60, 3600_000);
+  const language = LANGS.includes(req.body?.language) ? req.body.language : 'uz';
+  const card = confirmAction(req.patient.id, req.params.id);
+  return { card, text: doneText(card, language) };
+}));
+app.post('/api/ai/actions/:id/cancel', requirePatient, wrap((req) => ({ card: cancelAction(req.patient.id, req.params.id) })));
 
 app.post('/api/ai/tip', requirePatient, wrap(async (req) => {
   if (!aiConfigured) return { tip: null };
@@ -406,17 +526,16 @@ app.post('/api/auth/staff', wrap((req) => {
 
 const A = express.Router();
 A.use(requireStaff);
-// Demo site: keep the shared demo data intact for the next judge. Pharmacies are blocked
-// because they are a copy of the real map (and their photos live in the real folder).
+// Demo site: anyone gets a doctor/admin session in one click, so everything SHARED stays read-only —
+// staff accounts (no new admins), pharmacies (a copy of the real map; their photos live in the real
+// upload folder), uploads, video lessons, settings, password. What a judge should try still works:
+// prescribing, viewing, answering patients — each visitor works on their own copy of the demo patient.
+const DEMO_SHARED = ['/staff', '/pharmacies', '/upload', '/videos', '/settings', '/password'];
 if (DEMO) A.use((req, res, next) => {
   const m = req.method, p = req.path;
-  const demoEmails = [DEMO_ADMIN.email, DEMO_DOCTOR.email];
-  const staffId = /^\/staff\/([^/]+)$/.exec(p)?.[1];
-  const target = staffId ? db.prepare('SELECT email FROM staff WHERE id = ?').get(staffId) as any : null;
   const baseId = demoBase()?.id;
   const blocked = m !== 'GET' && (
-    p === '/password' || p.startsWith('/settings')
-    || (m === 'DELETE' && target && demoEmails.includes(target.email))
+    DEMO_SHARED.some(x => p === x || p.startsWith(x + '/'))
     || (baseId && (p === `/patients/${baseId}` && m === 'DELETE' || p === `/patients/${baseId}/reset-pin`)));
   if (blocked) return res.status(403).json({ error: 'demo-readonly' });
   next();

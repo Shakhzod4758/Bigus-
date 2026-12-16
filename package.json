@@ -13,7 +13,8 @@
     "demo:seed": "tsx server/seed-demo.ts",
     "demo": "tsx server/demo.ts",
     "backup": "tsx server/backup.ts",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "voice:check": "tsx server/voice-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

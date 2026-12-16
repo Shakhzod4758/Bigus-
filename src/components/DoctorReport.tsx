@@ -76,6 +76,9 @@ export default function DoctorReport({ user, meds, reports, t, language, onClose
                     {/* doses a relative gave ("Ichirdim") are shown apart from the patient's own */}
                     {(() => { const n = (m.history || []).filter((h: any) => h.action === 'taken' && h.method === 'caregiver').length;
                       return n > 0 ? <p className="text-[12px] text-violet-700 font-bold mt-0.5">{t('reportCaregiverGiven').replace('{n}', String(n))}</p> : null; })()}
+                    {(() => { const h = (m.history || []).filter((x: any) => x.action === 'taken');
+                      const v = h.filter((x: any) => x.method === 'voice').length, c = h.filter((x: any) => x.method === 'chat').length;
+                      return v + c > 0 ? <p className="text-[12px] text-sky-700 font-bold mt-0.5">{t('reportAiGiven').replace('{v}', String(v)).replace('{c}', String(c))}</p> : null; })()}
                   </div>
                   <div className="text-right">
                     <p className={cn('text-[22px] font-black', rate === null ? 'text-zinc-400' : rate >= 80 ? 'text-emerald-600' : rate >= 60 ? 'text-amber-600' : 'text-red-600')}>{rate === null ? '—' : `${rate}%`}</p>

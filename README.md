@@ -41,6 +41,30 @@ bugungi dozani belgilash va kamera tekshiruvini har kim boshidan sinab ko'ra ola
    Dorini qaysi aptekada topish mumkinligini ham qidirib beradi. Faqat davolanish va ilovaga oid savollarga javob beradi.
 9. **Shifokor uchun hisobot**: bemor qabulga 14 kunlik qat'iyat hisobotini chop etib yoki PDF qilib olib boradi.
 
+## BIGUS AI: ovoz va harakatlar
+
+Bemor xohlasa **yozadi** (javob faqat matn), xohlasa **🎤 ni bosib gapiradi** (gapi matnga aylanadi, javob ovozda o'qiladi).
+Har javob yonida 🔊 — istalganini qayta eshitish mumkin.
+
+- **Harakatlar** (yozganda ham, gapirganda ham): dozani belgilash, shifokorga xabar, keyingi doza, dori qaysi aptekada.
+  AI faqat **taklif qiladi** — doza yoki xabar faqat bemor «Ha» tugmasini bosgandan yoki «ha» deb javob bergandan keyin
+  yoziladi (tasdiq serverda, `server/ai-actions.ts`). Dozalar `recordDose` qoidalari bo'yicha: faqat bugun, faqat o'z dorisi.
+  Tarixda 🎤 (`voice`) va 💬 (`chat`) alohida ko'rinadi.
+- **Xavfli belgilar** («ko'kragim og'riyapti», «nafas ololmayapman»…): javobdan qat'i nazar «📞 103» kartasi chiqadi.
+- **Ovoz** — ElevenLabs, kalit faqat serverda (`server/.env`): `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`,
+  `ELEVENLABS_TTS_MODEL` (standart `eleven_v4_turbo` — o'zbek tilini qo'llaydi), `ELEVENLABS_STT_MODEL` (standart `scribe_v2`).
+  Kalit bo'lmasa mikrofon ko'rinmaydi, chat avvalgidek ishlaydi. Bemor boshiga kuniga 30 ta tanish + 30 ta o'qish.
+- **Javob qoidasi:** AI avval aynan savolga javob beradi; dori ro'yxati faqat dori haqida so'ralganda. Simptomda — hamdardlik,
+  1–2 aniqlashtiruvchi savol, dorisiz umumiy maslahat, kerak bo'lsa «nojo'ya ta'sir bo'lishi mumkin — shifokorga aytaylikmi?».
+  Ovozli javob ≤250 belgi; ro'yxatlar faqat kartada.
+- **Tezlik:** ovozli javob oqim bilan keladi (ElevenLabs `/stream` → `/api/ai/speak/stream/<bir martalik chipta>`),
+  birinchi so'zlar butun audio tayyor bo'lishini kutmasdan eshitiladi. Brauzer oqimni o'ynay olmasa — butun fayl.
+- **Mikrofon:** HTTPS kerak; server `Permissions-Policy` sarlavhasida mikrofonni taqiqlamasligi kerak (nginx: `microphone=(self)`).
+  Ruxsat berilmasa ilova Android / iPhone / kompyuter uchun aniq yo'riqnoma ko'rsatadi.
+- **Haqiqiy sinov (serverda, kalitlar bilan):** `npm run demo` ishlab turganda `npm run voice:check` — 10 ta iborani
+  yozib va ovoz orqali sinaydi; jadvalda STT / AI / TTS birinchi bayt / birinchi ovoz vaqti, 📋 (javob dorilarni sanagan),
+  ❓ (aniqlashtiruvchi savol) belgilari; `voice-check-*.md` fayl chiqaradi.
+
 ## Yaqinlar nazorati (farzandlar / yaqinlar uchun)
 
 Bemorning farzandlari yoki yaqinlari dori o'z vaqtida ichilyaptimi, o'z telefonidan kuzatib boradi.

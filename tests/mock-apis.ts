@@ -43,6 +43,7 @@ export function startMocks(port = 0): Promise<{ url: string; close: () => Promis
     if (/shifokorga/.test(m)) return tool('message_doctor', { text: 'Boshim aylanyapti', severity: 'moderate' });
     // a possible side effect: the model offers to tell the doctor (SYMPTOMS step 4)
     if (/oyog'im shish/.test(m)) return tool('message_doctor', { text: "Oyog'im shishdi — Amlodipinning nojo'ya ta'siri bo'lishi mumkin", severity: 'moderate' });
+    if (/^[a-z]{1,4}( [a-z]{1,4}){0,2}$/.test(m) && !/^(ha|yo'q|salom)$/.test(m)) return text('Kechirasiz, yaxshi eshitmadim, yana bir bor aytasizmi?');
     if (/boshim og'ri/.test(m)) return text("Afsuski, boshingiz og'riyapti. Qachondan beri va qanchalik kuchli? Hozircha dam oling va suv iching.");
     if (/keyingi/.test(m)) return tool('next_dose', {});
     if (/aptekada/.test(m)) return tool('find_medicine', { name: 'Amlodipin' });

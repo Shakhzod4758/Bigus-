@@ -90,6 +90,20 @@ export async function speakText(text: string, language: string, onStart?: () => 
   return res === 'unsupported' ? speakWhole(text, language, onStart) : res;
 }
 
+// Which "how to allow the microphone" instructions fit this phone.
+export function micHelpKey(): 'aiMicHelpIos' | 'aiMicHelpAndroid' | 'aiMicHelpDesktop' {
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'aiMicHelpIos';
+  if (/Android/i.test(ua)) return 'aiMicHelpAndroid';
+  return 'aiMicHelpDesktop';
+}
+// The site itself may forbid the microphone (server header Permissions-Policy: microphone=()).
+export function micBlockedByPolicy(): boolean {
+  const d = document as any;
+  const pol = d.permissionsPolicy || d.featurePolicy;
+  try { return !!pol?.allowsFeature && !pol.allowsFeature('microphone'); } catch { return false; }
+}
+
 // ---- recording ----
 const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
 export const canRecord = () =>
@@ -99,7 +113,9 @@ export interface Recording { stop: () => Promise<Blob>; cancel: () => void }
 
 // Starts recording; throws 'denied' | 'unsupported'. Stops by itself after MAX_RECORD_MS (onAutoStop).
 export async function startRecording(onAutoStop: () => void): Promise<Recording> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) throw new Error('insecure');
   if (!canRecord()) throw new Error('unsupported');
+  if (micBlockedByPolicy()) throw new Error('denied');
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });

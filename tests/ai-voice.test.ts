@@ -245,6 +245,22 @@ test('the prompt puts "answer the actual question" first and the patient data on
   assert.doesNotMatch(sys, /already due and NOT marked/, 'no alarm wording that pulls every answer to the doses');
 });
 
+test('the replies that reach the patient: symptom -> a clarifying question and no medicine list; greeting -> no medicines; unclear -> asks again', async () => {
+  const meds = /Amlodipin|Lizinopril|Metformin/i;
+  const head = await say(A.token, "Boshim og'riyapti");
+  assert.equal(head.status, 200);
+  assert.doesNotMatch(head.body.text, meds, 'no medicine list');
+  assert.match(head.body.text, /\?/, 'a clarifying question');
+  assert.ok(!head.body.cards.some((c: any) => c.type === 'confirm' || c.type === 'next_dose'), 'no proposals, no schedule');
+  const hi = await say(A.token, 'Assalomu alaykum', true);
+  assert.doesNotMatch(hi.body.text, meds);
+  assert.ok(hi.body.text.length <= 250);
+  assert.equal(hi.body.cards.length, 0);
+  const odd = await say(A.token, 'aa bm qo', true);
+  assert.match(odd.body.text, /yaxshi eshitmadim/i);
+  assert.equal(odd.body.cards.length, 0);
+});
+
 test('a symptom that may be a side effect: the doctor is OFFERED, nothing is sent before "Ha"', async () => {
   const before = (await call('GET', '/api/admin/reports', admin)).body.length;
   const r = await say(B.token, "Oyog'im shishdi");

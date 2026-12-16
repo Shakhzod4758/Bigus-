@@ -54,8 +54,16 @@ Har javob yonida 🔊 — istalganini qayta eshitish mumkin.
 - **Ovoz** — ElevenLabs, kalit faqat serverda (`server/.env`): `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`,
   `ELEVENLABS_TTS_MODEL` (standart `eleven_v4_turbo` — o'zbek tilini qo'llaydi), `ELEVENLABS_STT_MODEL` (standart `scribe_v2`).
   Kalit bo'lmasa mikrofon ko'rinmaydi, chat avvalgidek ishlaydi. Bemor boshiga kuniga 30 ta tanish + 30 ta o'qish.
-- **Haqiqiy sinov (serverda, kalitlar bilan):** `npm run demo` ishlab turganda `npm run voice:check` — 5 ta iborani
-  yozib va ovoz orqali sinaydi, har bosqich vaqti bilan jadval va `voice-check-*.md` fayl chiqaradi.
+- **Javob qoidasi:** AI avval aynan savolga javob beradi; dori ro'yxati faqat dori haqida so'ralganda. Simptomda — hamdardlik,
+  1–2 aniqlashtiruvchi savol, dorisiz umumiy maslahat, kerak bo'lsa «nojo'ya ta'sir bo'lishi mumkin — shifokorga aytaylikmi?».
+  Ovozli javob ≤250 belgi; ro'yxatlar faqat kartada.
+- **Tezlik:** ovozli javob oqim bilan keladi (ElevenLabs `/stream` → `/api/ai/speak/stream/<bir martalik chipta>`),
+  birinchi so'zlar butun audio tayyor bo'lishini kutmasdan eshitiladi. Brauzer oqimni o'ynay olmasa — butun fayl.
+- **Mikrofon:** HTTPS kerak; server `Permissions-Policy` sarlavhasida mikrofonni taqiqlamasligi kerak (nginx: `microphone=(self)`).
+  Ruxsat berilmasa ilova Android / iPhone / kompyuter uchun aniq yo'riqnoma ko'rsatadi.
+- **Haqiqiy sinov (serverda, kalitlar bilan):** `npm run demo` ishlab turganda `npm run voice:check` — 10 ta iborani
+  yozib va ovoz orqali sinaydi; jadvalda STT / AI / TTS birinchi bayt / birinchi ovoz vaqti, 📋 (javob dorilarni sanagan),
+  ❓ (aniqlashtiruvchi savol) belgilari; `voice-check-*.md` fayl chiqaradi.
 
 ## Yaqinlar nazorati (farzandlar / yaqinlar uchun)
 

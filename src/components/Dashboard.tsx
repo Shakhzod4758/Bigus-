@@ -90,6 +90,7 @@ import NudgeBanner from './care/NudgeBanner';
 import ChatComposer from './ai/ChatComposer';
 import ChatCards from './ai/ChatCards';
 import { useVoiceChat } from './ai/useVoiceChat';
+import { useChatViewport } from './ai/useChatViewport';
 import { Volume2 } from 'lucide-react';
 // "Mening yaqinlarim" (Yaqinlar nazorati) — loaded only when opened (it brings the QR library).
 const FamilyModal = lazyWithReload(() => import('./care/FamilyModal'));
@@ -325,12 +326,24 @@ export default function Dashboard() {
     }
   }, [isDarkMode]);
 
-  // Scroll to bottom of messages
+  // Keep the chat at the newest message: on new messages, while the voice states change the
+  // composer's height, and when the keyboard shrinks the box — unless the patient scrolled up to read.
+  const pinnedRef = useRef(true);
+  const scrollChatToEnd = useCallback(() => {
+    const el = scrollRef.current;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, []);
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, isTyping]);
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => { pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (pinnedRef.current) el.scrollTop = el.scrollHeight; }) : null;
+    ro?.observe(el);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    pinnedRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    return () => { ro?.disconnect(); el.removeEventListener('scroll', onScroll); };
+  }, [activeTab]);
 
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [pendingMedToggle, setPendingMedToggle] = useState<{medId: string, dayIndex: number} | null>(null);
@@ -531,6 +544,13 @@ export default function Dashboard() {
   sendRef.current = handleSendMessage;
   const onSpokenText = useCallback((text: string) => sendRef.current(text, { voice: true }), []);
   const voice = useVoiceChat({ enabled: voiceEnabled, language, onSpokenText });
+  const chatVp = useChatViewport(activeTab === 'ai');
+  // a new message (typed or spoken) always brings the newest answer into view
+  useEffect(() => { pinnedRef.current = true; }, [messages.length, isTyping]);
+  useEffect(() => {
+    const id = requestAnimationFrame(scrollChatToEnd);
+    return () => cancelAnimationFrame(id);
+  }, [messages, isTyping, voice.phase, voice.error, chatVp.kb, chatVp.height, scrollChatToEnd]);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
 
   // "Ha" / "Yo'q" under a proposal: the server does the writing (server/ai-actions.ts).
@@ -563,9 +583,9 @@ export default function Dashboard() {
       )}
       {voiceEnabled && m.role === 'assistant' && !m.failed && m.content && (
         voice.speakingKey === `m${i}` || (voice.speakingKey === 'last' && i === messages.length - 1)
-          ? <button onClick={voice.stop} className="mt-1.5 ml-1 h-9 px-3 rounded-full bg-violet-600 text-white text-[12px] font-black flex items-center gap-1.5" data-testid="ai-msg-stop">⏹ {t('aiStopSpeaking' as any)}</button>
+          ? <button onClick={voice.stop} className="mt-1.5 ml-1 h-11 px-4 rounded-full bg-violet-600 text-white text-[13px] font-black flex items-center gap-1.5" data-testid="ai-msg-stop">⏹ {t('aiStopSpeaking' as any)}</button>
           : <button onClick={() => voice.speak(m.content, `m${i}`, true)} aria-label={t('aiListen' as any)} title={t('aiListen' as any)} data-testid="ai-listen"
-              className="mt-1.5 ml-1 h-9 px-3 rounded-full bg-white/70 dark:bg-white/10 border border-black/5 dark:border-white/10 text-zinc-600 dark:text-zinc-200 text-[12px] font-bold flex items-center gap-1.5 hover:text-violet-700"><Volume2 className="w-4 h-4" />{t('aiListen' as any)}</button>
+              className="mt-1.5 ml-1 h-11 px-4 rounded-full bg-white/70 dark:bg-white/10 border border-black/5 dark:border-white/10 text-zinc-700 dark:text-zinc-200 text-[13px] font-bold flex items-center gap-1.5 hover:text-violet-700"><Volume2 className="w-[18px] h-[18px]" />{t('aiListen' as any)}</button>
       )}
     </>
   );
@@ -1201,30 +1221,37 @@ export default function Dashboard() {
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.98 }}
-                  className="h-[calc(100dvh-220px)] min-h-[420px] lg:h-[calc(100vh-140px)] flex flex-col glass-panel rounded-[32px] md:rounded-[40px] overflow-hidden relative border-white/60 dark:border-white/10"
+                  className={cn("flex flex-col glass-panel overflow-hidden border-white/60 dark:border-white/10",
+                    chatVp.mobile
+                      // phone: pinned between the top bar (70 px) and the bottom menu (+ iPhone home bar)
+                      ? cn("fixed left-2 right-2 rounded-[28px]", chatVp.kb ? "z-[60] bg-white dark:bg-[#0B1220]" : "bg-white/85 dark:bg-[#0B1220]/90 " + "z-30 top-[78px] bottom-[calc(100px+env(safe-area-inset-bottom))]")
+                      : "relative h-[calc(100dvh-220px)] min-h-[420px] lg:h-[calc(100vh-140px)] rounded-[32px] md:rounded-[40px]")}
+                  // keyboard open: follow the visible part of the screen
+                  style={chatVp.mobile && chatVp.kb ? { top: chatVp.top + 6, height: chatVp.height - 12 } : undefined}
+                  data-testid="ai-panel" data-kb={chatVp.kb ? '1' : '0'}
                 >
                   <div className="absolute top-0 left-0 w-80 h-80 bg-gradient-to-br from-blue-500 to-cyan-400 rounded-full blur-[140px] opacity-10 dark:opacity-20 pointer-events-none"></div>
 
-                  <div className="p-5 md:p-8 bg-white/50 dark:bg-white/5 backdrop-blur-xl border-b border-white/60 dark:border-white/10 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-                    <div className="flex items-center gap-4 md:gap-5">
-                      <div className="w-10 h-10 md:w-14 md:h-14 rounded-xl md:rounded-[20px] bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-blue-500/30 border border-white/20">
+                  <div className={cn("px-4 py-2.5 md:p-8 bg-white/50 dark:bg-white/5 backdrop-blur-xl border-b border-white/60 dark:border-white/10 flex items-center justify-between sticky top-0 z-10 shadow-sm", chatVp.kb && "hidden")}>
+                    <div className="flex items-center gap-3 md:gap-5 min-w-0">
+                      <div className="shrink-0 w-9 h-9 md:w-14 md:h-14 rounded-xl md:rounded-[20px] bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-blue-500/30 border border-white/20">
                         <BrainCircuit className="text-white w-5 h-5 md:w-7 md:h-7" strokeWidth={2.5} />
                       </div>
-                      <div>
-                        <h2 className="font-extrabold text-[18px] md:text-[22px] text-zinc-900 dark:text-white tracking-tight uppercase">BIGUS AI</h2>
-                        <p className="text-[10px] md:text-[13px] text-cyan-600 dark:text-cyan-400 font-bold tracking-widest uppercase mt-0.5 md:mt-1">{t('scienceBacked')}</p>
+                      <div className="min-w-0">
+                        <h2 className="font-extrabold text-[17px] md:text-[22px] text-zinc-900 dark:text-white tracking-tight uppercase leading-tight">BIGUS AI</h2>
+                        <p className="text-[10px] md:text-[13px] text-cyan-700 dark:text-cyan-400 font-bold tracking-wider md:tracking-widest uppercase md:mt-1 truncate">{t('scienceBacked')}</p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-4 md:p-10 space-y-6 md:space-y-8 custom-scrollbar relative z-10" ref={scrollRef} data-lenis-prevent>
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 md:p-10 space-y-4 md:space-y-8 custom-scrollbar relative z-10" ref={scrollRef} data-lenis-prevent data-testid="ai-messages">
                     {messages.map((m, i) => (
                       <div key={i} className={cn(
-                        "flex flex-col whitespace-pre-wrap max-w-[85%]",
+                        "flex flex-col whitespace-pre-wrap min-w-0 max-w-[90%] md:max-w-[85%]",
                         m.role === 'user' ? "ml-auto items-end" : "mr-auto items-start"
                       )}>
                         <div className={cn(
-                          "px-5 py-4 md:px-7 md:py-5 rounded-[28px] md:rounded-[32px] text-[15px] md:text-[16px] leading-relaxed font-medium shadow-sm break-words",
+                          "px-4 py-3 md:px-7 md:py-5 rounded-[24px] md:rounded-[32px] text-[17px] md:text-[16px] leading-relaxed font-medium shadow-sm break-words [overflow-wrap:anywhere] max-w-full",
                           m.role === 'user'
                             ? "bg-gradient-to-br from-blue-500 to-cyan-500 text-white rounded-tr-[8px] shadow-lg shadow-blue-500/20 border border-transparent"
                             : "bg-white/60 dark:bg-white/10 backdrop-blur-md text-zinc-800 dark:text-white border border-white/60 dark:border-white/10 rounded-tl-[8px]"
@@ -1232,7 +1259,7 @@ export default function Dashboard() {
                           {m.voice && m.role === 'user' && <span className="mr-1.5" aria-hidden>🎤</span>}{m.content}
                         </div>
                         {renderMessageExtras(m, i)}
-                        <span className="text-[10px] font-semibold text-zinc-500 dark:text-blue-100/50 mt-2 px-2 uppercase tracking-widest">
+                        <span className="text-[11px] font-semibold text-zinc-500 dark:text-blue-100/50 mt-1 md:mt-2 px-2 uppercase tracking-widest">
                           {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
@@ -1246,19 +1273,19 @@ export default function Dashboard() {
                     )}
                   </div>
 
-                  <div className="p-3 md:p-6 bg-white/50 dark:bg-white/5 border-t border-white/60 dark:border-white/10 backdrop-blur-xl z-10">
-                    {messages.length <= 1 && !isTyping && (
-                      <div className="max-w-4xl mx-auto mb-3 flex gap-2 overflow-x-auto pb-1 -mx-1 px-1" data-lenis-prevent>
+                  <div className="px-2.5 pt-2.5 pb-2 md:p-6 bg-white/50 dark:bg-white/5 border-t border-white/60 dark:border-white/10 backdrop-blur-xl z-10">
+                    {messages.length <= 1 && !isTyping && !chatVp.kb && (
+                      <div className="max-w-4xl mx-auto mb-2 md:mb-3 flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 [scrollbar-width:none]" data-lenis-prevent>
                         {['aiSuggest1', 'aiSuggest2', 'aiSuggest3'].map(k => (
                           <button key={k} onClick={() => handleSendMessage(t(k as any))}
-                            className="shrink-0 px-4 py-2 rounded-full bg-white dark:bg-white/10 border border-black/5 dark:border-white/10 text-[13px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors">
+                            className="shrink-0 min-h-11 px-4 py-2 rounded-full bg-white dark:bg-white/10 border border-black/5 dark:border-white/10 text-[13px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors">
                             {t(k as any)}
                           </button>
                         ))}
                       </div>
                     )}
                     <ChatComposer value={userInput} onChange={setUserInput} onSend={() => handleSendMessage()} busy={isTyping} voice={voice} t={t as any} />
-                    <p className="max-w-4xl mx-auto mt-2 text-center text-[11px] font-medium text-zinc-400 dark:text-zinc-500">{t('aiDisclaimer' as any)}</p>
+                    {!chatVp.kb && <p className="max-w-4xl mx-auto mt-1.5 md:mt-2 text-center text-[11px] leading-tight font-medium text-zinc-500 dark:text-zinc-400">{t('aiDisclaimer' as any)}</p>}
                   </div>
                 </motion.div>
               )}
@@ -1649,7 +1676,7 @@ export default function Dashboard() {
       </AnimatePresence>
 
       {/* Mobile Bottom Navigation */}
-      <div className="lg:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[440px] h-[72px] glass-panel border border-white/60 dark:border-white/20 rounded-[32px] z-50 flex items-center justify-between px-2 shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.5)]">
+      <div data-testid="bottom-nav" className={cn("lg:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[440px] h-[72px] glass-panel border border-white/60 dark:border-white/20 rounded-[32px] z-50 flex items-center justify-between px-2 shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.5)]", activeTab === 'ai' && chatVp.kb && "hidden")}>
         {[
           { id: 'plan', icon: Calendar, label: t('dashboard') },
           { id: 'tasks', icon: MapIcon, label: t('tasks' as any) },

@@ -21,7 +21,12 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const finishing = useRef(false);
 
-  const showError = useCallback((key: string) => { setError(key); setTimeout(() => setError(e => (e === key ? null : e)), 6000); }, []);
+  // Most notices go away by themselves; "no microphone access" stays (it has instructions) until closed.
+  const showError = useCallback((key: string) => {
+    setError(key);
+    if (key !== 'aiMicDenied') setTimeout(() => setError(e => (e === key ? null : e)), 6000);
+  }, []);
+  const clearError = useCallback(() => setError(null), []);
   const stopTick = () => { if (tick.current) clearInterval(tick.current); tick.current = null; };
 
   const speak = useCallback(async (text: string, key: string, fromTap = false, streamUrl?: string) => {
@@ -63,11 +68,12 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
     if (phase === 'recognizing' || phase === 'thinking') return;
     setError(null);
     unlockAudio();
+    if (window.isSecureContext === false) { showError('aiMicHttps'); return; }
     if (!canRecord()) { showError('aiMicUnsupported'); return; }
     try {
       rec.current = await startRecording(() => finish());
     } catch (e: any) {
-      showError(e?.message === 'denied' ? 'aiMicDenied' : 'aiMicUnsupported');
+      showError(e?.message === 'denied' ? 'aiMicDenied' : e?.message === 'insecure' ? 'aiMicHttps' : 'aiMicUnsupported');
       return;
     }
     setSeconds(0);
@@ -86,6 +92,6 @@ export function useVoiceChat({ enabled, language, onSpokenText }: {
 
   useEffect(() => () => { stopTick(); rec.current?.cancel(); stopSpeaking(); }, []);
 
-  return { enabled, phase, seconds, error, speakingKey, toggleMic, cancel, speak, stop };
+  return { enabled, phase, seconds, error, clearError, speakingKey, toggleMic, cancel, speak, stop };
 }
 export type VoiceChat = ReturnType<typeof useVoiceChat>;

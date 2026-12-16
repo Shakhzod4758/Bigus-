@@ -1,0 +1,28 @@
+# Har push va pull request'da: bog'liqliklarni o'rnatish, testlar, TypeScript tekshiruvi, build.
+# Hech qanday maxfiy kalit kerak emas (Telegram va AI testlarda o'chiq).
+name: Testlar
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Testlar
+        run: npm test
+      - name: TypeScript tekshiruvi
+        run: npm run lint
+      - name: Build
+        run: npm run build
